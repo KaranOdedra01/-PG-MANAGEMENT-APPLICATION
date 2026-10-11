@@ -8,6 +8,8 @@ import {
   updateRoomSchema,
   onboardTenantSchema,
   createInvoiceSchema,
+  submitPaymentProofSchema,
+  reviewPaymentProofSchema,
   createExpenseSchema,
   createComplaintSchema,
   assignComplaintSchema,
@@ -167,6 +169,39 @@ describe('Validation Schemas (Zod)', () => {
         dueDate: '2026-08-10'
       };
       assert.throws(() => createInvoiceSchema.parse(invalid));
+    });
+
+    it('should validate valid submit payment proof payload', () => {
+      const validProof = {
+        paymentMode: 'UPI',
+        transactionId: 'UPI-REF-9876543210',
+        screenshotUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+        amountPaid: 8100,
+        notes: 'Paid via Google Pay'
+      };
+      const result = submitPaymentProofSchema.parse(validProof);
+      assert.equal(result.paymentMode, 'UPI');
+      assert.equal(result.transactionId, 'UPI-REF-9876543210');
+      assert.equal(result.amountPaid, 8100);
+    });
+
+    it('should reject payment proof without transactionId or screenshotUrl', () => {
+      const invalidProof = {
+        paymentMode: 'UPI',
+        transactionId: '',
+        screenshotUrl: ''
+      };
+      assert.throws(() => submitPaymentProofSchema.parse(invalidProof));
+    });
+
+    it('should validate review payment proof approval and rejection payloads', () => {
+      const approvePayload = { action: 'approve' };
+      const rejectPayload = { action: 'reject', rejectionReason: 'Screenshot unreadable' };
+      const invalidPayload = { action: 'pending' };
+
+      assert.equal(reviewPaymentProofSchema.parse(approvePayload).action, 'approve');
+      assert.equal(reviewPaymentProofSchema.parse(rejectPayload).rejectionReason, 'Screenshot unreadable');
+      assert.throws(() => reviewPaymentProofSchema.parse(invalidPayload));
     });
   });
 

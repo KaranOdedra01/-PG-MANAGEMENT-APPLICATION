@@ -57,6 +57,7 @@ export const getInvoices = async (req, res) => {
 
     const total = await Invoice.countDocuments(query);
     const invoices = await Invoice.find(query)
+      .populate('paymentProof.reviewedBy', 'name email role')
       .sort({ dueDate: -1, createdAt: -1 })
       .skip(skip)
       .limit(limit);
@@ -87,7 +88,7 @@ export const getInvoiceById = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Invoice not found' });
     }
 
-    const invoice = await Invoice.findById(id);
+    const invoice = await Invoice.findById(id).populate('paymentProof.reviewedBy', 'name email role');
 
     if (!invoice) {
       return res.status(404).json({ success: false, message: 'Invoice not found' });
@@ -347,7 +348,18 @@ export const recordPayment = async (req, res) => {
 
     invoice.paidDate = new Date();
     invoice.paymentMode = paymentMode;
-    invoice.transactionId = transactionId || (`TXN-${Date.now()}`);
+    invoice.transactionId = transactionId || (`${paymentMode === 'Cash' ? 'CASH' : 'TXN'}-${Date.now()}`);
+    invoice.paymentProof = {
+      screenshotUrl: invoice.paymentProof?.screenshotUrl || '',
+      transactionId: invoice.transactionId,
+      paymentMode,
+      amountPaid: paidAmount,
+      submittedAt: invoice.paymentProof?.submittedAt || new Date(),
+      status: paymentMode === 'Cash' ? 'none' : 'approved',
+      rejectionReason: '',
+      reviewedBy: req.user._id,
+      reviewedAt: new Date()
+    };
     await invoice.save();
 
     await Notification.create({
@@ -373,6 +385,219 @@ export const recordPayment = async (req, res) => {
     });
   } catch (error) {
     return handleControllerError(res, error, 'Failed to record payment');
+  }
+};
+
+// @desc    Submit Payment Proof (UPI, Bank Transfer, Card, etc. with Transaction Screenshot)
+// @route   POST /api/invoices/:id/submit-proof
+// @access  Private (Tenants, Admin, Staff)
+export const submitPaymentProof = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { 
+      paymentMode = 'UPI', 
+      transactionId, 
+      screenshotUrl, 
+      amountPaid, 
+      notes = '' 
+    } = req.body;
+
+    if (!isValidObjectId(id)) {
+      return res.status(404).json({ success: false, message: 'Invoice not found' });
+    }
+
+    const invoice = await Invoice.findById(id);
+    if (!invoice) {
+      return res.status(404).json({ success: false, message: 'Invoice not found' });
+    }
+
+    // IDOR Protection: Tenants can ONLY submit proof for their own invoices
+    if (req.user.role === 'tenant' && invoice.tenantId.toString() !== req.user._id.toString()) {
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied: You can only submit payment proofs for your own invoices'
+      });
+    }
+
+    if (invoice.status === 'paid') {
+      return res.status(400).json({ success: false, message: 'This invoice has already been fully paid and settled' });
+    }
+
+    if (paymentMode === 'Cash') {
+      return res.status(400).json({
+        success: false,
+        message: 'Cash payments must be paid in-person directly to the warden or admin'
+      });
+    }
+
+    if (!screenshotUrl) {
+      return res.status(400).json({
+        success: false,
+        message: 'Transaction screenshot or payment proof is required for non-cash payments'
+      });
+    }
+
+    if (!transactionId || !transactionId.trim()) {
+      return res.status(400).json({
+        success: false,
+        message: 'Transaction ID / UTR reference is required'
+      });
+    }
+
+    const effectiveAmount = amountPaid !== undefined ? Number(amountPaid) : invoice.totalAmount;
+
+    invoice.paymentProof = {
+      screenshotUrl,
+      transactionId: transactionId.trim(),
+      paymentMode,
+      amountPaid: effectiveAmount,
+      submittedAt: new Date(),
+      status: 'pending',
+      rejectionReason: '',
+      reviewedBy: null,
+      reviewedAt: null
+    };
+
+    invoice.status = 'payment_under_review';
+    invoice.paymentMode = paymentMode;
+    invoice.transactionId = transactionId.trim();
+    if (notes) {
+      invoice.notes = notes.trim();
+    }
+
+    await invoice.save();
+
+    // Notify admins and staff of new proof needing review
+    const adminsAndStaff = await User.find({ role: { $in: ['admin', 'staff'] }, isActive: true }).select('_id');
+    const notifs = adminsAndStaff.map((u) => ({
+      recipient: u._id,
+      type: 'invoice',
+      title: `Payment Proof Submitted (${invoice.month})`,
+      message: `${invoice.tenantName} submitted ${paymentMode} proof (Txn: ${transactionId.trim()}) for ${invoice.month} (₹${effectiveAmount.toLocaleString()}). Please review and approve.`,
+      link: '/invoices'
+    }));
+
+    if (notifs.length > 0) {
+      await Notification.insertMany(notifs);
+    }
+
+    await logActivity({
+      user: req.user,
+      action: 'SUBMIT_PAYMENT_PROOF',
+      entity: 'Invoice',
+      entityId: invoice._id,
+      description: `Tenant ${invoice.tenantName} submitted ${paymentMode} payment proof for invoice ${invoice.invoiceNumber || invoice._id}`
+    });
+
+    return res.json({
+      success: true,
+      message: 'Payment proof submitted successfully! Your receipt will be generated once reviewed and approved by the admin.',
+      data: invoice
+    });
+  } catch (error) {
+    return handleControllerError(res, error, 'Failed to submit payment proof');
+  }
+};
+
+// @desc    Review Payment Proof (Approve or Reject by Admin/Staff)
+// @route   PATCH /api/invoices/:id/review-proof
+// @access  Private (Admin & Staff Only)
+export const reviewPaymentProof = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { action, rejectionReason = '' } = req.body;
+
+    if (req.user.role === 'tenant') {
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied: Only admin and staff can review payment proofs'
+      });
+    }
+
+    if (!isValidObjectId(id)) {
+      return res.status(404).json({ success: false, message: 'Invoice not found' });
+    }
+
+    const invoice = await Invoice.findById(id);
+    if (!invoice) {
+      return res.status(404).json({ success: false, message: 'Invoice not found' });
+    }
+
+    if (!invoice.paymentProof || invoice.paymentProof.status !== 'pending') {
+      return res.status(400).json({
+        success: false,
+        message: 'No pending payment proof found awaiting review for this invoice'
+      });
+    }
+
+    if (action === 'approve') {
+      invoice.status = 'paid';
+      invoice.paidDate = new Date();
+      invoice.paymentProof.status = 'approved';
+      invoice.paymentProof.reviewedBy = req.user._id;
+      invoice.paymentProof.reviewedAt = new Date();
+      invoice.paymentProof.rejectionReason = '';
+      await invoice.save();
+
+      await Notification.create({
+        recipient: invoice.tenantId,
+        type: 'payment',
+        title: 'Payment Approved & Receipt Generated!',
+        message: `Your ${invoice.paymentMode} payment of ₹${invoice.totalAmount.toLocaleString()} for ${invoice.month} has been verified and approved by ${req.user.name}. Your official tax receipt is now available!`,
+        link: '/invoices'
+      });
+
+      await logActivity({
+        user: req.user,
+        action: 'APPROVE_PAYMENT_PROOF',
+        entity: 'Invoice',
+        entityId: invoice._id,
+        description: `Approved payment proof for ${invoice.tenantName} (${invoice.month}, ₹${invoice.totalAmount})`
+      });
+
+      return res.json({
+        success: true,
+        message: 'Payment proof approved! Official receipt has been generated.',
+        data: invoice
+      });
+    } else if (action === 'reject') {
+      // Revert status back to overdue if due date has passed, or pending
+      invoice.status = invoice.dueDate && new Date(invoice.dueDate) < new Date() ? 'overdue' : 'pending';
+      invoice.paymentProof.status = 'rejected';
+      invoice.paymentProof.rejectionReason = rejectionReason.trim() || 'Payment details or screenshot could not be verified.';
+      invoice.paymentProof.reviewedBy = req.user._id;
+      invoice.paymentProof.reviewedAt = new Date();
+      await invoice.save();
+
+      await Notification.create({
+        recipient: invoice.tenantId,
+        type: 'payment',
+        title: 'Payment Proof Rejected',
+        message: `Your payment proof for ${invoice.month} was rejected by admin: "${invoice.paymentProof.rejectionReason}". Please review and re-submit valid proof.`,
+        link: '/invoices'
+      });
+
+      await logActivity({
+        user: req.user,
+        action: 'REJECT_PAYMENT_PROOF',
+        entity: 'Invoice',
+        entityId: invoice._id,
+        description: `Rejected payment proof for ${invoice.tenantName} (${invoice.month}): ${invoice.paymentProof.rejectionReason}`
+      });
+
+      return res.json({
+        success: true,
+        message: 'Payment proof rejected. Tenant has been notified to re-submit.',
+        data: invoice
+      });
+    } else {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid action. Must be either "approve" or "reject"'
+      });
+    }
+  } catch (error) {
+    return handleControllerError(res, error, 'Failed to review payment proof');
   }
 };
 

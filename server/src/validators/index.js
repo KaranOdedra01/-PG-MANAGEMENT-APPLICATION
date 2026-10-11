@@ -122,6 +122,19 @@ export const recordPaymentSchema = z.object({
   amountPaid: z.coerce.number().min(0).optional()
 });
 
+export const submitPaymentProofSchema = z.object({
+  paymentMode: z.enum(['UPI', 'Bank Transfer', 'Cheque', 'Card', 'Other']).default('UPI'),
+  transactionId: z.string().min(1, 'Transaction ID / Reference is required').trim(),
+  screenshotUrl: z.string().min(1, 'Payment screenshot / receipt proof is required'),
+  amountPaid: z.coerce.number().min(0).optional(),
+  notes: z.string().optional().default('')
+});
+
+export const reviewPaymentProofSchema = z.object({
+  action: z.enum(['approve', 'reject']),
+  rejectionReason: z.string().optional().default('')
+});
+
 // EXPENSES
 export const createExpenseSchema = z.object({
   category: z.enum(['electricity', 'water', 'salary', 'maintenance', 'internet', 'groceries', 'cleaning', 'repairs', 'other']),

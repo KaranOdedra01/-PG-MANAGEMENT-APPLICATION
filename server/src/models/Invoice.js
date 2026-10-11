@@ -70,7 +70,7 @@ const invoiceSchema = new mongoose.Schema({
   },
   status: { 
     type: String, 
-    enum: ['pending', 'paid', 'partially_paid', 'overdue', 'cancelled'], 
+    enum: ['pending', 'paid', 'partially_paid', 'overdue', 'cancelled', 'payment_under_review'], 
     default: 'pending',
     index: true 
   },
@@ -92,6 +92,50 @@ const invoiceSchema = new mongoose.Schema({
     type: String,
     default: '',
     trim: true
+  },
+  paymentProof: {
+    screenshotUrl: {
+      type: String,
+      default: ''
+    },
+    transactionId: {
+      type: String,
+      default: '',
+      trim: true
+    },
+    paymentMode: {
+      type: String,
+      enum: ['UPI', 'Bank Transfer', 'Cash', 'Cheque', 'Card', 'Other', 'Pending'],
+      default: 'Pending'
+    },
+    amountPaid: {
+      type: Number,
+      default: 0
+    },
+    submittedAt: {
+      type: Date,
+      default: null
+    },
+    status: {
+      type: String,
+      enum: ['none', 'pending', 'approved', 'rejected'],
+      default: 'none',
+      index: true
+    },
+    rejectionReason: {
+      type: String,
+      default: '',
+      trim: true
+    },
+    reviewedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null
+    },
+    reviewedAt: {
+      type: Date,
+      default: null
+    }
   },
   notes: {
     type: String,
