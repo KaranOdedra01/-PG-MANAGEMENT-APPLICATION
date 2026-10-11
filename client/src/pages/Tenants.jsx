@@ -20,7 +20,10 @@ import {
   CreditCard, 
   HeartHandshake, 
   RefreshCw, 
-  X 
+  X,
+  Copy,
+  Check,
+  ExternalLink
 } from 'lucide-react';
 
 export const Tenants = () => {
@@ -64,6 +67,10 @@ export const Tenants = () => {
   // Checkout Modal State
   const [checkoutTarget, setCheckoutTarget] = useState(null);
   const [deleteTargetId, setDeleteTargetId] = useState(null);
+
+  // New Resident Credentials State
+  const [createdCredentials, setCreatedCredentials] = useState(null);
+  const [copied, setCopied] = useState(false);
 
   const fetchData = async () => {
     try {
@@ -121,14 +128,53 @@ export const Tenants = () => {
     setModalError('');
     setSubmitting(true);
     try {
-      await api.post('/tenants/onboard', formData);
+      const res = await api.post('/tenants/onboard', formData);
       setIsOnboardOpen(false);
+      const resData = res.data?.data;
+      if (resData) {
+        setCreatedCredentials({
+          name: formData.name,
+          email: formData.email,
+          phone: formData.phone,
+          roomNumber: resData.room?.roomNumber,
+          bedNumber: resData.assignedBed,
+          temporaryPassword: resData.temporaryPassword
+        });
+      }
       fetchData();
     } catch (err) {
       setModalError(err.response?.data?.message || err.message || 'Onboarding failed');
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleCopyCredentials = () => {
+    if (!createdCredentials) return;
+    const text = `*PG Accommodation - Resident Account Credentials*\n` +
+      `Resident Name: ${createdCredentials.name}\n` +
+      `Email: ${createdCredentials.email}\n` +
+      `Temporary Password: ${createdCredentials.temporaryPassword || '(Provided during setup)'}\n` +
+      `Room Assigned: Room #${createdCredentials.roomNumber} (${createdCredentials.bedNumber})\n` +
+      `Portal Link: https://pg-management-application.vercel.app\n` +
+      `Please log in and update your profile password.`;
+    navigator.clipboard.writeText(text);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  const getWhatsAppLink = () => {
+    if (!createdCredentials) return '#';
+    const cleanPhone = (createdCredentials.phone || '').replace(/\D/g, '').replace(/^91/, '');
+    const message = `*Welcome to your PG Accommodation!*\n` +
+      `Hi ${createdCredentials.name},\n` +
+      `Your resident portal account has been created.\n\n` +
+      `*Portal:* https://pg-management-application.vercel.app\n` +
+      `*Email:* ${createdCredentials.email}\n` +
+      `*Temporary Password:* ${createdCredentials.temporaryPassword || '(Provided during setup)'}\n` +
+      `*Room:* #${createdCredentials.roomNumber} (${createdCredentials.bedNumber})\n\n` +
+      `Please log in, explore daily meals, raise complaints, and pay rent online.`;
+    return `https://wa.me/91${cleanPhone}?text=${encodeURIComponent(message)}`;
   };
 
   const openEditModal = (t) => {
@@ -211,6 +257,66 @@ export const Tenants = () => {
           </button>
         )}
       </div>
+
+      {/* Dismissible New Tenant Credentials Banner */}
+      {createdCredentials && (
+        <div className="p-5 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-100 space-y-3 animate-in fade-in">
+          <div className="flex items-start justify-between">
+            <div className="flex items-center gap-2">
+              <CheckCircle2 className="w-5 h-5 text-emerald-400" />
+              <h4 className="text-sm font-bold text-slate-100">
+                Resident Onboarded & Bed Allocated Successfully!
+              </h4>
+            </div>
+            <button
+              onClick={() => setCreatedCredentials(null)}
+              className="p-1 rounded-lg text-slate-400 hover:text-slate-200"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <p className="text-xs text-slate-300">
+            Please share these credentials with the resident so they can log into the PG resident portal:
+          </p>
+
+          <div className="p-3.5 rounded-xl bg-slate-950 border border-emerald-500/20 font-mono text-xs space-y-1.5 text-slate-200">
+            <div><strong className="text-slate-400">Resident Name:</strong> {createdCredentials.name}</div>
+            <div><strong className="text-slate-400">Login Email:</strong> {createdCredentials.email}</div>
+            <div><strong className="text-slate-400">Allocated Room:</strong> Room #{createdCredentials.roomNumber} ({createdCredentials.bedNumber})</div>
+            {createdCredentials.temporaryPassword && (
+              <div>
+                <strong className="text-slate-400">Temporary Password:</strong>{' '}
+                <span className="bg-emerald-500/20 text-emerald-400 px-2 py-0.5 rounded font-bold">
+                  {createdCredentials.temporaryPassword}
+                </span>
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5 pt-1">
+            <button
+              type="button"
+              onClick={handleCopyCredentials}
+              className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 transition-all shadow-sm"
+            >
+              {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+              {copied ? 'Copied to Clipboard!' : 'Copy Credentials'}
+            </button>
+            {createdCredentials.phone && (
+              <a
+                href={getWhatsAppLink()}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-3.5 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold flex items-center gap-1.5 transition-all shadow-sm"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                Share via WhatsApp
+              </a>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Filter and Search Bar */}
       <div className="p-4 rounded-2xl bg-slate-900/80 border border-slate-800 flex flex-col lg:flex-row gap-3 items-center justify-between">

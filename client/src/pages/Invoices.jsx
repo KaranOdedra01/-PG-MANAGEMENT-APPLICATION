@@ -27,6 +27,12 @@ const formatLabelToMonthInput = (label) => {
   return `${y}-${m}`;
 };
 
+const getTenantUserId = (t) => {
+  if (!t) return '';
+  if (typeof t.userId === 'object' && t.userId?._id) return t.userId._id;
+  return t.userId || t._id;
+};
+
 export const Invoices = () => {
   const { user } = useAuth();
   const isAdmin = user?.role === 'admin';
@@ -86,7 +92,7 @@ export const Invoices = () => {
           if (active.length > 0 && !singleData.tenantId) {
             setSingleData(prev => ({
               ...prev,
-              tenantId: active[0].userId || active[0]._id,
+              tenantId: getTenantUserId(active[0]),
               baseRent: active[0].monthlyRent || 7500
             }));
           }
@@ -604,7 +610,7 @@ export const Invoices = () => {
                   required
                   value={singleData.tenantId}
                   onChange={(e) => {
-                    const target = tenants.find(t => (t.userId || t._id) === e.target.value);
+                    const target = tenants.find(t => getTenantUserId(t) === e.target.value);
                     setSingleData({
                       ...singleData,
                       tenantId: e.target.value,
@@ -614,7 +620,7 @@ export const Invoices = () => {
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-indigo-500"
                 >
                   {tenants.map((t) => (
-                    <option key={t._id} value={t.userId || t._id}>
+                    <option key={t._id} value={getTenantUserId(t)}>
                       {t.name} (Room #{t.roomNumber})
                     </option>
                   ))}
