@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import api from '../api/axios';
 import { useAuth } from './AuthContext';
 
@@ -6,30 +6,51 @@ const SettingsContext = createContext();
 
 export const SettingsProvider = ({ children }) => {
   const { user } = useAuth();
-  const [settings, setSettings] = useState(null);
+  const identity = JSON.stringify([user?._id || user?.id, user?.pgId]);
+  return <AccountSettings key={identity} user={user}>{children}</AccountSettings>;
+};
+
+function AccountSettings({ user, children }) {
+  const active = useRef(null);
+  const [settings, updateSettings] = useState(null);
   const [loading, setLoading] = useState(false);
 
+  const userId = user?._id || user?.id || null;
+  const pgId = user?.pgId || null;
+
+  const setSettings = useCallback(value => {
+    active.current?.abort();
+    setLoading(false);
+    updateSettings(value);
+  }, []);
+
   const fetchSettings = useCallback(async () => {
-    if (!user) {
+    if (!userId || !pgId) {
       setSettings(null);
       return;
     }
+    active.current?.abort();
+    const controller = new AbortController();
+    active.current = controller;
     try {
       setLoading(true);
-      const res = await api.get('/settings');
+      const res = await api.get('/settings', { signal: controller.signal });
+      if (controller.signal.aborted) return;
       if (res.data?.success) {
-        setSettings(res.data.data);
+        updateSettings(res.data.data);
       }
     } catch (err) {
-      // Quiet fail if backend settings not accessible yet
+      if (controller.signal.aborted) return;
+      updateSettings(null);
       console.warn('Could not load PG settings:', err?.message || err);
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
-  }, [user]);
+  }, [userId, pgId, setSettings]);
 
   useEffect(() => {
     fetchSettings();
+    return () => active.current?.abort();
   }, [fetchSettings]);
 
   return (

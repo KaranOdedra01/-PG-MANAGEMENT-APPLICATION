@@ -74,7 +74,8 @@ describe('Gemini AI Assistant Security & Integration Tests', () => {
       assert.equal(model, null);
 
       config.geminiApiKey = origKey;
-      process.env.GEMINI_API_KEY = origEnvKey;
+      if (origEnvKey === undefined) delete process.env.GEMINI_API_KEY;
+      else process.env.GEMINI_API_KEY = origEnvKey;
     });
 
     it('should safely fall back to database engine when GEMINI_API_KEY is not configured', async () => {
@@ -101,7 +102,8 @@ describe('Gemini AI Assistant Security & Integration Tests', () => {
       assert.ok(jsonResponse?.reply);
 
       config.geminiApiKey = origKey;
-      process.env.GEMINI_API_KEY = origEnvKey;
+      if (origEnvKey === undefined) delete process.env.GEMINI_API_KEY;
+      else process.env.GEMINI_API_KEY = origEnvKey;
     });
 
     it('should ensure API keys, database credentials, and JWT secrets are never in response bodies', async () => {

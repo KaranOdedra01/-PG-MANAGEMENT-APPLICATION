@@ -1,31 +1,53 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
+import { ConfirmDeleteModal } from '../components/ConfirmDeleteModal';
 import api from '../api/axios';
-import { 
-  Users, 
-  UserCheck, 
-  UserX, 
-  UserPlus, 
-  Search, 
-  ShieldCheck, 
-  Shield, 
-  RefreshCw, 
-  Mail, 
-  Phone, 
-  Calendar, 
-  X, 
-  CheckCircle2, 
+import {
+  PageHeader,
+  StatCard,
+  Card,
+  DataTable,
+  Avatar,
+  Badge,
+  StatusBadge,
+  Button,
+  Modal,
+  FormField,
+  Input,
+  Select,
+  ListSkeleton,
+  EmptyState,
+  ErrorState,
+} from '../components/ui';
+import { formatDate } from '../config/brand';
+import {
+  Users,
+  UserPlus,
+  Search,
+  ShieldCheck,
+  Shield,
+  RefreshCw,
+  Mail,
+  Phone,
+  Calendar,
+  X,
+  CheckCircle2,
   AlertCircle,
   Copy,
-  Check
+  Check,
+  UserCheck,
 } from 'lucide-react';
 
 export const StaffManagement = () => {
   const { user: currentUser } = useAuth();
+  const toast = useToast();
   const [staffList, setStaffList] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState('all');
 
   // Add Staff Modal
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -33,49 +55,81 @@ export const StaffManagement = () => {
     name: '',
     email: '',
     role: 'staff',
-    phone: ''
+    phone: '',
   });
   const [submitting, setSubmitting] = useState(false);
   const [modalError, setModalError] = useState('');
 
-  // Password Reveal Banner
+  // Credentials banner & confirm toggle
   const [createdCredentials, setCreatedCredentials] = useState(null);
   const [copied, setCopied] = useState(false);
+  const [confirmTarget, setConfirmTarget] = useState(null);
+  const [toggling, setToggling] = useState(false);
 
-  const fetchStaff = async () => {
+  const fetchStaff = useCallback(async () => {
     try {
       setLoading(true);
-      const res = await api.get('/auth/staff');
+      setError('');
+      const res = await api.get('/auth/staff?includeInactive=true');
       if (res.data?.success) {
         setStaffList(res.data.data || []);
       }
     } catch (err) {
-      console.error('Failed to fetch staff list:', err);
+      setError(err.response?.data?.message || 'Failed to fetch staff records.');
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     fetchStaff();
-  }, []);
+  }, [fetchStaff]);
 
-  const handleToggleStatus = async (staffMember) => {
+  const counts = useMemo(() => ({
+    total: staffList.length,
+    active: staffList.filter((s) => s.isActive).length,
+    admins: staffList.filter((s) => s.role === 'admin').length,
+    staff: staffList.filter((s) => s.role === 'staff').length,
+  }), [staffList]);
+
+  const filteredStaff = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return staffList.filter((s) => {
+      const matchesSearch =
+        !q ||
+        (s.name || '').toLowerCase().includes(q) ||
+        (s.email || '').toLowerCase().includes(q) ||
+        (s.phone || '').toLowerCase().includes(q) ||
+        (s.memberId || '').toLowerCase().includes(q);
+      const matchesRole = roleFilter === 'all' || s.role === roleFilter;
+      const matchesStatus =
+        statusFilter === 'all' ||
+        (statusFilter === 'active' ? Boolean(s.isActive) : !s.isActive);
+      return matchesSearch && matchesRole && matchesStatus;
+    });
+  }, [staffList, search, roleFilter, statusFilter]);
+
+  const handleToggleStatus = (staffMember) => {
     if (staffMember._id === currentUser?._id) {
-      alert('You cannot deactivate your own admin account.');
+      toast.warning('You cannot deactivate your own admin account.');
       return;
     }
+    setConfirmTarget(staffMember);
+  };
 
-    const actionText = staffMember.isActive ? 'deactivate' : 'reactivate';
-    if (!window.confirm(`Are you sure you want to ${actionText} ${staffMember.name}'s account?`)) {
-      return;
-    }
-
+  const handleConfirmToggleStatus = async () => {
+    if (!confirmTarget) return;
+    const nextActive = !confirmTarget.isActive;
+    setToggling(true);
     try {
-      await api.patch(`/auth/users/${staffMember._id}/status`);
+      await api.patch(`/auth/users/${confirmTarget._id}/status`, { isActive: nextActive });
+      toast.success(`Account ${nextActive ? 'reactivated' : 'deactivated'}`);
+      setConfirmTarget(null);
       fetchStaff();
     } catch (err) {
-      alert(err.response?.data?.message || 'Failed to update account status');
+      toast.error(err.response?.data?.message || 'Failed to update account status');
+    } finally {
+      setToggling(false);
     }
   };
 
@@ -83,28 +137,27 @@ export const StaffManagement = () => {
     e.preventDefault();
     setModalError('');
     setSubmitting(true);
-
     try {
-      // Generate secure temp password
-      const tempPassword = `PG@Staff${Math.floor(1000 + Math.random() * 9000)}!`;
       const payload = {
         name: formData.name.trim(),
         email: formData.email.trim().toLowerCase(),
-        password: tempPassword,
         role: formData.role,
-        phone: formData.phone.trim() || undefined
+        phone: formData.phone.trim() || undefined,
       };
-
       const res = await api.post('/auth/users', payload);
       if (res.data?.success) {
         setIsAddModalOpen(false);
         setCreatedCredentials({
           name: payload.name,
           email: payload.email,
+          pgCode: res.data.data?.pgCode || currentUser?.pgCode || '',
+          memberId: res.data.data?.memberId || '',
           role: payload.role,
-          tempPassword
+          tempPassword: res.data.data?.temporaryPassword || '',
         });
+        setCopied(false);
         setFormData({ name: '', email: '', role: 'staff', phone: '' });
+        toast.success(`${payload.role === 'admin' ? 'Admin' : 'Staff'} account created`);
         fetchStaff();
       }
     } catch (err) {
@@ -116,347 +169,390 @@ export const StaffManagement = () => {
 
   const handleCopyCredentials = () => {
     if (!createdCredentials) return;
-    const text = `PG Management Account Credentials\nName: ${createdCredentials.name}\nEmail: ${createdCredentials.email}\nTemporary Password: ${createdCredentials.tempPassword}\nRole: ${createdCredentials.role}`;
-    navigator.clipboard.writeText(text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    const text = `StayDesk Account Credentials\nName: ${createdCredentials.name}\nPG Code: ${createdCredentials.pgCode || '—'}\nMember ID: ${createdCredentials.memberId || '—'}\nEmail: ${createdCredentials.email}\nRole: ${createdCredentials.role}\nTemporary Password: ${createdCredentials.tempPassword}`;
+    if (!navigator.clipboard?.writeText) {
+      toast.error('Clipboard unavailable — please copy credentials manually.');
+      return;
+    }
+    navigator.clipboard
+      .writeText(text)
+      .then(() => {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2000);
+      })
+      .catch(() => {
+        toast.error('Could not copy automatically — please select and copy manually.');
+      });
   };
 
-  const filteredStaff = staffList.filter((s) => {
-    const matchesSearch =
-      s.name?.toLowerCase().includes(search.toLowerCase()) ||
-      s.email?.toLowerCase().includes(search.toLowerCase()) ||
-      s.phone?.includes(search);
-    const matchesRole = roleFilter === 'all' || s.role === roleFilter;
-    return matchesSearch && matchesRole;
-  });
+  const columns = [
+    {
+      key: 'personnel',
+      label: 'Personnel',
+      render: (member) => {
+        const isSelf = member._id === currentUser?._id;
+        return (
+          <div className="flex items-center gap-3">
+            <Avatar name={member.name} size="sm" />
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="font-semibold text-ink truncate">{member.name}</span>
+                {isSelf && <Badge tone="brand">You</Badge>}
+                {member.memberId && (
+                  <Badge tone="accent" dot={false} className="font-mono text-[10px]">
+                    {member.memberId}
+                  </Badge>
+                )}
+              </div>
+              <span className="text-xs text-ink-subtle flex items-center gap-1 truncate">
+                <Mail className="w-3 h-3 shrink-0" />
+                {member.email}
+              </span>
+            </div>
+          </div>
+        );
+      },
+    },
+    {
+      key: 'role',
+      label: 'Role',
+      render: (member) => (
+        <Badge tone={member.role === 'admin' ? 'brand' : 'warning'}>
+          {member.role === 'admin' ? <ShieldCheck className="w-3 h-3" /> : <Shield className="w-3 h-3" />}
+          <span className="capitalize">{member.role}</span>
+        </Badge>
+      ),
+    },
+    {
+      key: 'phone',
+      label: 'Contact',
+      render: (member) =>
+        member.phone ? (
+          <span className="text-xs text-ink-muted inline-flex items-center gap-1.5">
+            <Phone className="w-3.5 h-3.5 text-ink-subtle" />
+            {member.phone}
+          </span>
+        ) : (
+          <span className="text-xs text-ink-subtle italic">Not provided</span>
+        ),
+    },
+    {
+      key: 'status',
+      label: 'Status',
+      render: (member) => <StatusBadge status={member.isActive ? 'active' : 'inactive'} />,
+    },
+    {
+      key: 'createdAt',
+      label: 'Joined',
+      render: (member) => (
+        <span className="text-xs text-ink-muted inline-flex items-center gap-1.5 whitespace-nowrap">
+          <Calendar className="w-3.5 h-3.5 text-ink-subtle" />
+          {formatDate(member.createdAt)}
+        </span>
+      ),
+    },
+    {
+      key: 'actions',
+      label: 'Actions',
+      align: 'right',
+      render: (member) =>
+        member._id === currentUser?._id ? (
+          <span className="text-xs text-ink-subtle">—</span>
+        ) : (
+          <Button
+            variant={member.isActive ? 'danger-soft' : 'secondary'}
+            size="xs"
+            onClick={() => handleToggleStatus(member)}
+          >
+            {member.isActive ? 'Deactivate' : 'Reactivate'}
+          </Button>
+        ),
+    },
+  ];
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 mb-1">
-            <span className="text-xs font-semibold uppercase tracking-wider text-indigo-400 bg-indigo-500/10 px-2.5 py-0.5 rounded-full border border-indigo-500/20">
-              Access Control & Operations
-            </span>
-          </div>
-          <h2 className="text-2xl md:text-3xl font-extrabold text-slate-900 dark:text-slate-100 tracking-tight flex items-center gap-2.5">
-            <Users className="w-7 h-7 text-indigo-500" />
-            Staff & Personnel Management
-          </h2>
-          <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-            Provision staff/admin accounts, view operational personnel directory, and control security access.
-          </p>
-        </div>
+    <div className="space-y-6 sd-fade-in">
+      <PageHeader
+        badge="Access Control"
+        title="Staff & Personnel"
+        subtitle="Provision staff and administrator accounts, monitor access status, and manage operations personnel."
+        actions={
+          <>
+            <Button
+              variant="secondary"
+              size="icon"
+              onClick={fetchStaff}
+              disabled={loading}
+              aria-label="Refresh staff directory"
+              title="Refresh list"
+            >
+              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin text-brand' : ''}`} />
+            </Button>
+            <Button
+              onClick={() => {
+                setModalError('');
+                setIsAddModalOpen(true);
+              }}
+            >
+              <UserPlus className="w-4 h-4" />
+              Add Staff Member
+            </Button>
+          </>
+        }
+      />
 
-        <div className="flex items-center gap-2.5">
-          <button
-            onClick={fetchStaff}
-            title="Refresh List"
-            className="p-2.5 rounded-xl bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors shadow-sm"
-          >
-            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin text-indigo-500' : ''}`} />
-          </button>
-
-          <button
-            onClick={() => setIsAddModalOpen(true)}
-            className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white text-xs font-bold flex items-center gap-1.5 shadow-lg shadow-indigo-600/20 transition-all shrink-0"
-          >
-            <UserPlus className="w-4 h-4" />
-            Add Staff Member
-          </button>
-        </div>
+      {/* KPI Cards */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <StatCard label="Total Accounts" value={counts.total} hint="Admins & staff" icon={Users} tone="brand" />
+        <StatCard label="Active" value={counts.active} hint="With portal access" icon={UserCheck} tone="success" />
+        <StatCard label="Administrators" value={counts.admins} hint="Full control" icon={ShieldCheck} tone="brand" />
+        <StatCard label="Staff / Caretakers" value={counts.staff} hint="Operations access" icon={Shield} tone="warning" />
       </div>
 
-      {/* Dismissible New Credentials Banner */}
+      {/* One-time Credentials Banner */}
       {createdCredentials && (
-        <div className="p-5 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-950 dark:text-emerald-100 space-y-3 animate-in fade-in">
-          <div className="flex items-start justify-between">
-            <div className="flex items-center gap-2">
-              <CheckCircle2 className="w-5 h-5 text-emerald-500" />
-              <h4 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                Staff Account Created Successfully!
-              </h4>
+        <div
+          role="status"
+          className="p-5 rounded-2xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 space-y-3 sd-slide-up"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <div>
+                <h2 className="text-sm font-bold text-ink">Account created successfully</h2>
+                <p className="text-xs text-ink-muted mt-0.5">
+                  Share these initial credentials securely. A password change is required on first sign-in.
+                </p>
+              </div>
             </div>
             <button
+              type="button"
               onClick={() => setCreatedCredentials(null)}
-              className="p-1 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+              aria-label="Dismiss credentials banner"
+              className="p-1 rounded-lg text-ink-subtle hover:text-ink hover:bg-surface-muted transition-colors"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
 
-          <p className="text-xs text-slate-600 dark:text-slate-300">
-            Please share these initial credentials with the staff member. They will be prompted to change their password upon first login.
-          </p>
-
-          <div className="p-3.5 rounded-xl bg-white dark:bg-slate-950 border border-emerald-500/20 font-mono text-xs space-y-1.5 text-slate-800 dark:text-slate-200">
-            <div><strong className="text-slate-500">Name:</strong> {createdCredentials.name}</div>
-            <div><strong className="text-slate-500">Email:</strong> {createdCredentials.email}</div>
-            <div><strong className="text-slate-500">Role:</strong> {createdCredentials.role.toUpperCase()}</div>
+          <div className="p-4 rounded-xl bg-surface border border-emerald-200 dark:border-emerald-500/25 font-mono text-xs space-y-1.5 text-ink">
+            <div><span className="text-ink-subtle">Name:</span> {createdCredentials.name}</div>
+            {createdCredentials.pgCode && <div><span className="text-ink-subtle">PG Code:</span> <strong className="text-accent">{createdCredentials.pgCode}</strong></div>}
+            {createdCredentials.memberId && <div><span className="text-ink-subtle">Member ID:</span> <strong className="text-brand-text">{createdCredentials.memberId}</strong></div>}
+            <div><span className="text-ink-subtle">Email:</span> {createdCredentials.email}</div>
+            <div><span className="text-ink-subtle">Role:</span> {createdCredentials.role.toUpperCase()}</div>
             <div>
-              <strong className="text-slate-500">Temporary Password:</strong>{' '}
-              <span className="bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 px-2 py-0.5 rounded font-bold">
+              <span className="text-ink-subtle">Temporary Password:</span>{' '}
+              <span className="px-2 py-0.5 rounded bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-300 font-bold select-all">
                 {createdCredentials.tempPassword}
               </span>
             </div>
           </div>
 
-          <button
-            onClick={handleCopyCredentials}
-            className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 transition-all shadow-sm"
-          >
+          <Button variant="success" size="xs" onClick={handleCopyCredentials}>
             {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-            {copied ? 'Copied to Clipboard!' : 'Copy Credentials'}
-          </button>
+            {copied ? 'Copied to Clipboard' : 'Copy Credentials'}
+          </Button>
         </div>
       )}
 
       {/* Filter Bar */}
-      <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row items-center gap-3 shadow-sm">
-        <div className="relative flex-1 w-full">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
-          <input
+      <Card className="p-4 flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+        <div className="relative flex-1">
+          <Search className="w-4 h-4 text-ink-subtle absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Input
             type="text"
-            placeholder="Search by staff name, email, or phone..."
+            placeholder="Search by name, email, phone, or ID..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl pl-9 pr-4 py-2 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-indigo-500"
+            className="pl-10"
+            aria-label="Search staff"
           />
         </div>
 
-        <div className="flex items-center gap-2 w-full sm:w-auto">
-          <select
+        <div className="flex flex-wrap items-center gap-2">
+          <Select
             value={roleFilter}
             onChange={(e) => setRoleFilter(e.target.value)}
-            className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500 w-full sm:w-auto"
+            aria-label="Filter by role"
+            className="w-auto min-w-[140px] py-2 text-xs"
           >
             <option value="all">All Roles</option>
             <option value="staff">Staff Only</option>
             <option value="admin">Administrators</option>
-          </select>
+          </Select>
+
+          <Select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            aria-label="Filter by status"
+            className="w-auto min-w-[130px] py-2 text-xs"
+          >
+            <option value="all">All Statuses</option>
+            <option value="active">Active</option>
+            <option value="inactive">Inactive</option>
+          </Select>
         </div>
-      </div>
+      </Card>
 
-      {/* Staff Table */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm overflow-hidden">
-        {loading ? (
-          <div className="p-12 text-center text-xs text-slate-400">Loading staff records...</div>
-        ) : filteredStaff.length === 0 ? (
-          <div className="p-12 text-center text-xs text-slate-400">No personnel found matching the filters.</div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 uppercase font-semibold">
-                <tr>
-                  <th className="p-4">Personnel</th>
-                  <th className="p-4">Role</th>
-                  <th className="p-4">Contact</th>
-                  <th className="p-4">Account Status</th>
-                  <th className="p-4">Joined Date</th>
-                  <th className="p-4 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {filteredStaff.map((member) => {
-                  const isSelf = member._id === currentUser?._id;
+      {/* Staff Directory */}
+      {error ? (
+        <ErrorState title="Could not load staff list" message={error} onRetry={fetchStaff} />
+      ) : loading ? (
+        <ListSkeleton rows={4} />
+      ) : filteredStaff.length === 0 ? (
+        <EmptyState
+          icon={Users}
+          title="No personnel found"
+          description="Try adjusting your search or filter selections, or add a new staff member."
+        />
+      ) : (
+        <>
+          <div className="hidden md:block">
+            <DataTable columns={columns} rows={filteredStaff} />
+          </div>
 
-                  return (
-                    <tr key={member._id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
-                      <td className="p-4">
-                        <div className="flex items-center gap-3">
-                          <div className="w-9 h-9 rounded-xl bg-indigo-500/10 text-indigo-500 font-bold flex items-center justify-center text-sm shrink-0 border border-indigo-500/20">
-                            {member.name?.charAt(0) || 'S'}
-                          </div>
-                          <div>
-                            <span className="font-bold text-slate-900 dark:text-slate-100 block">
-                              {member.name} {isSelf && <span className="text-[10px] text-indigo-500 font-normal">(You)</span>}
-                            </span>
-                            <span className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1 mt-0.5">
-                              <Mail className="w-3 h-3" /> {member.email}
-                            </span>
-                          </div>
+          <div className="md:hidden space-y-3">
+            {filteredStaff.map((member) => {
+              const isSelf = member._id === currentUser?._id;
+              return (
+                <Card key={member._id} className="p-4 space-y-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <Avatar name={member.name} size="md" />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-bold text-sm text-ink truncate">{member.name}</span>
+                          {isSelf && <Badge tone="brand">You</Badge>}
                         </div>
-                      </td>
+                        <span className="text-xs text-ink-subtle block truncate">{member.email}</span>
+                      </div>
+                    </div>
+                    <StatusBadge status={member.isActive ? 'active' : 'inactive'} />
+                  </div>
 
-                      <td className="p-4">
-                        <span
-                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider border ${
-                            member.role === 'admin'
-                              ? 'bg-rose-500/10 text-rose-500 border-rose-500/20'
-                              : 'bg-amber-500/10 text-amber-500 border-amber-500/20'
-                          }`}
-                        >
-                          {member.role === 'admin' ? <ShieldCheck className="w-3 h-3" /> : <Shield className="w-3 h-3" />}
-                          {member.role}
-                        </span>
-                      </td>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted pt-2 border-t border-line">
+                    <Badge tone={member.role === 'admin' ? 'danger' : 'warning'}>
+                      {member.role === 'admin' ? <ShieldCheck className="w-3 h-3" /> : <Shield className="w-3 h-3" />}
+                      <span className="capitalize">{member.role}</span>
+                    </Badge>
+                    <span>{member.phone || 'No phone'}</span>
+                    <span className="text-ink-subtle">{formatDate(member.createdAt)}</span>
+                  </div>
 
-                      <td className="p-4 text-slate-600 dark:text-slate-300">
-                        {member.phone ? (
-                          <span className="flex items-center gap-1.5">
-                            <Phone className="w-3.5 h-3.5 text-slate-400" />
-                            {member.phone}
-                          </span>
-                        ) : (
-                          <span className="text-slate-400 italic">Not provided</span>
-                        )}
-                      </td>
-
-                      <td className="p-4">
-                        <span
-                          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider border ${
-                            member.isActive
-                              ? 'bg-emerald-500/10 text-emerald-500 border-emerald-500/20'
-                              : 'bg-slate-200 dark:bg-slate-800 text-slate-500 border-slate-300 dark:border-slate-700'
-                          }`}
-                        >
-                          <span className={`w-1.5 h-1.5 rounded-full ${member.isActive ? 'bg-emerald-500' : 'bg-slate-400'}`} />
-                          {member.isActive ? 'Active' : 'Inactive'}
-                        </span>
-                      </td>
-
-                      <td className="p-4 text-slate-500 dark:text-slate-400">
-                        <span className="flex items-center gap-1.5">
-                          <Calendar className="w-3.5 h-3.5 text-slate-400" />
-                          {new Date(member.createdAt).toLocaleDateString()}
-                        </span>
-                      </td>
-
-                      <td className="p-4 text-right">
-                        {!isSelf && (
-                          <button
-                            onClick={() => handleToggleStatus(member)}
-                            className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors border ${
-                              member.isActive
-                                ? 'bg-rose-50 hover:bg-rose-100 dark:bg-rose-500/10 dark:hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 border-rose-200 dark:border-rose-500/30'
-                                : 'bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-500/10 dark:hover:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border-emerald-200 dark:border-emerald-500/30'
-                            }`}
-                          >
-                            {member.isActive ? 'Deactivate' : 'Reactivate'}
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                  {!isSelf && (
+                    <Button
+                      variant={member.isActive ? 'danger-soft' : 'secondary'}
+                      size="xs"
+                      className="w-full"
+                      onClick={() => handleToggleStatus(member)}
+                    >
+                      {member.isActive ? 'Deactivate Account' : 'Reactivate Account'}
+                    </Button>
+                  )}
+                </Card>
+              );
+            })}
           </div>
-        )}
-      </div>
-
-      {/* ADD STAFF MODAL */}
-      {isAddModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 animate-in fade-in">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-md w-full p-6 shadow-2xl relative">
-            <button
-              onClick={() => setIsAddModalOpen(false)}
-              className="absolute top-4 right-4 p-1.5 rounded-lg text-slate-400 hover:text-slate-200"
-            >
-              <X className="w-5 h-5" />
-            </button>
-
-            <div className="flex items-center gap-3 mb-5">
-              <div className="p-2.5 rounded-xl bg-indigo-500/10 text-indigo-500 border border-indigo-500/20">
-                <UserPlus className="w-6 h-6" />
-              </div>
-              <div>
-                <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">Provision Staff Account</h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400">Add a new caretaker or assistant admin to the portal</p>
-              </div>
-            </div>
-
-            {modalError && (
-              <div className="mb-4 p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-xs text-rose-500 flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0" />
-                <span>{modalError}</span>
-              </div>
-            )}
-
-            <form onSubmit={handleAddSubmit} className="space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Full Name *
-                </label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. Ramesh Patil"
-                  value={formData.name}
-                  onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                  className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Official Email Address *
-                </label>
-                <input
-                  type="email"
-                  required
-                  placeholder="e.g. caretaker@pg.com"
-                  value={formData.email}
-                  onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                  className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    System Role *
-                  </label>
-                  <select
-                    value={formData.role}
-                    onChange={(e) => setFormData({ ...formData, role: e.target.value })}
-                    className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
-                  >
-                    <option value="staff">Staff / Caretaker</option>
-                    <option value="admin">Administrator</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Mobile Phone
-                  </label>
-                  <input
-                    type="tel"
-                    placeholder="+91 9876543210"
-                    value={formData.phone}
-                    onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                    className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
-                  />
-                </div>
-              </div>
-
-              <div className="p-3 rounded-xl bg-indigo-500/10 border border-indigo-500/20 text-[11px] text-indigo-700 dark:text-indigo-300">
-                ⚡ A secure temporary password will be automatically generated upon creation.
-              </div>
-
-              <div className="pt-2 flex justify-end gap-3 border-t border-slate-100 dark:border-slate-800">
-                <button
-                  type="button"
-                  onClick={() => setIsAddModalOpen(false)}
-                  className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold transition-all shadow-md shadow-indigo-600/20 disabled:opacity-50"
-                >
-                  {submitting ? 'Creating...' : 'Create Account'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+        </>
       )}
+
+      {/* Add Staff Modal */}
+      <Modal
+        isOpen={isAddModalOpen}
+        onClose={() => setIsAddModalOpen(false)}
+        title="Provision Staff Account"
+        subtitle="Add a caretaker or assistant administrator to StayDesk."
+        icon={UserPlus}
+        size="md"
+        busy={submitting}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setIsAddModalOpen(false)} disabled={submitting}>
+              Cancel
+            </Button>
+            <Button type="submit" form="add-staff-form" loading={submitting}>
+              Create Account
+            </Button>
+          </>
+        }
+      >
+        <form id="add-staff-form" onSubmit={handleAddSubmit} className="space-y-4">
+          {modalError && (
+            <div
+              role="alert"
+              className="p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/25 text-xs text-rose-700 dark:text-rose-300 flex items-center gap-2"
+            >
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{modalError}</span>
+            </div>
+          )}
+
+          <FormField label="Full Name" required>
+            <Input
+              type="text"
+              required
+              minLength={2}
+              maxLength={100}
+              placeholder="e.g. Ramesh Patil"
+              value={formData.name}
+              onChange={(e) => setFormData((prev) => ({ ...prev, name: e.target.value }))}
+            />
+          </FormField>
+
+          <FormField label="Official Email Address" required>
+            <Input
+              type="email"
+              required
+              maxLength={150}
+              placeholder="e.g. caretaker@staydesk.app"
+              value={formData.email}
+              onChange={(e) => setFormData((prev) => ({ ...prev, email: e.target.value }))}
+            />
+          </FormField>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <FormField label="System Role" required>
+              <Select
+                value={formData.role}
+                onChange={(e) => setFormData((prev) => ({ ...prev, role: e.target.value }))}
+              >
+                <option value="staff">Staff / Caretaker</option>
+                <option value="admin">Administrator</option>
+              </Select>
+            </FormField>
+
+            <FormField label="Mobile Phone">
+              <Input
+                type="tel"
+                maxLength={25}
+                placeholder="+91 98765 43210"
+                value={formData.phone}
+                onChange={(e) => setFormData((prev) => ({ ...prev, phone: e.target.value }))}
+              />
+            </FormField>
+          </div>
+
+          <div className="p-3 rounded-xl bg-brand-soft border border-brand/25 text-xs text-brand-text">
+            A secure temporary password and unique Member ID are generated automatically on the server and shown once after creation.
+          </div>
+        </form>
+      </Modal>
+
+      <ConfirmDeleteModal
+        isOpen={!!confirmTarget}
+        onCancel={() => setConfirmTarget(null)}
+        onConfirm={handleConfirmToggleStatus}
+        loading={toggling}
+        isDanger={!!confirmTarget?.isActive}
+        confirmLabel={confirmTarget?.isActive ? 'Deactivate' : 'Reactivate'}
+        title={confirmTarget?.isActive ? 'Deactivate Staff Account' : 'Reactivate Staff Account'}
+        message={
+          confirmTarget
+            ? `Are you sure you want to ${confirmTarget.isActive ? 'deactivate' : 'reactivate'} ${confirmTarget.name}'s account?`
+            : ''
+        }
+      />
     </div>
   );
 };

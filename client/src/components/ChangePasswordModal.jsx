@@ -1,7 +1,10 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../context/AuthContext';
 import api from '../api/axios';
 import { Lock, ShieldAlert, CheckCircle2, AlertCircle, Eye, EyeOff } from 'lucide-react';
+import { Modal } from './ui/Modal';
+import { FormField, Input } from './ui/FormField';
+import { Button } from './ui/Button';
 
 export const ChangePasswordModal = () => {
   const { user, updateUser } = useAuth();
@@ -13,35 +16,38 @@ export const ChangePasswordModal = () => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(false);
+  const timerRef = useRef(null);
 
-  if (!user?.mustChangePassword) {
-    return null;
-  }
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
+  }, []);
+
+  if (!user?.mustChangePassword) return null;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
 
     if (newPassword.length < 6) {
-      setError('New password must be at least 6 characters long');
+      setError('New password must be at least 6 characters long.');
       return;
     }
-
     if (newPassword !== confirmPassword) {
-      setError('New password and confirmation do not match');
+      setError('New password and confirmation do not match.');
       return;
     }
 
     setLoading(true);
     try {
-      const res = await api.post('/auth/change-password', {
-        currentPassword,
-        newPassword
-      });
-
+      const res = await api.post('/auth/change-password', { currentPassword, newPassword });
       if (res.data.success) {
+        if (res.data.data?.token) {
+          localStorage.setItem('pg_auth_token', res.data.data.token);
+        }
         setSuccess(true);
-        setTimeout(() => {
+        timerRef.current = setTimeout(() => {
           updateUser({ ...user, mustChangePassword: false });
         }, 1200);
       }
@@ -53,109 +59,94 @@ export const ChangePasswordModal = () => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
-      <div className="bg-slate-900 border border-amber-500/40 rounded-2xl max-w-md w-full p-6 shadow-2xl relative animate-in fade-in zoom-in duration-200">
-        <div className="flex items-center space-x-3 mb-4">
-          <div className="p-3 bg-amber-500/10 text-amber-400 rounded-xl border border-amber-500/20">
-            <ShieldAlert className="w-6 h-6" />
-          </div>
-          <div>
-            <h2 className="text-xl font-bold text-white">Password Change Required</h2>
-            <p className="text-xs text-amber-400/90 font-medium">Temporary password in use</p>
-          </div>
+    <Modal
+      isOpen={true}
+      dismissible={false}
+      busy={loading}
+      icon={ShieldAlert}
+      title="Password Change Required"
+      subtitle="Temporary password in use — please set a personal password."
+      size="sm"
+    >
+      {error && (
+        <div role="alert" className="mb-4 p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/25 flex items-center gap-2 text-rose-700 dark:text-rose-300 text-xs font-medium">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>{error}</span>
         </div>
+      )}
 
-        <p className="text-sm text-slate-300 mb-5">
-          Your account was provisioned with a temporary password. For security compliance, you must set a new personal password before accessing the system.
-        </p>
+      {success && (
+        <div role="status" className="mb-4 p-3 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/25 flex items-center gap-2 text-emerald-700 dark:text-emerald-300 text-xs font-medium">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>Password updated! Redirecting...</span>
+        </div>
+      )}
 
-        {error && (
-          <div className="mb-4 p-3 bg-rose-500/10 border border-rose-500/20 rounded-xl flex items-center space-x-2 text-rose-400 text-sm">
-            <AlertCircle className="w-4 h-4 flex-shrink-0" />
-            <span>{error}</span>
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <FormField label="Current / Temporary Password" required>
+          <div className="relative">
+            <Input
+              type={showCurrent ? 'text' : 'password'}
+              required
+              autoComplete="current-password"
+              value={currentPassword}
+              onChange={(e) => setCurrentPassword(e.target.value)}
+              placeholder="Enter current temporary password"
+              className="pr-10"
+            />
+            <button
+              type="button"
+              onClick={() => setShowCurrent((v) => !v)}
+              aria-label={showCurrent ? 'Hide current password' : 'Show current password'}
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-ink-subtle hover:text-ink"
+            >
+              {showCurrent ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+            </button>
           </div>
-        )}
+        </FormField>
 
-        {success && (
-          <div className="mb-4 p-3 bg-emerald-500/10 border border-emerald-500/20 rounded-xl flex items-center space-x-2 text-emerald-400 text-sm">
-            <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
-            <span>Password updated successfully! Redirecting...</span>
-          </div>
-        )}
-
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div>
-            <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1.5">
-              Current / Temporary Password
-            </label>
-            <div className="relative">
-              <input
-                type={showCurrent ? 'text' : 'password'}
-                required
-                value={currentPassword}
-                onChange={(e) => setCurrentPassword(e.target.value)}
-                placeholder="Enter current temporary password"
-                className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 pr-10"
-              />
-              <button
-                type="button"
-                onClick={() => setShowCurrent(!showCurrent)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200"
-              >
-                {showCurrent ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-              </button>
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1.5">
-              New Password
-            </label>
-            <div className="relative">
-              <input
-                type={showNew ? 'text' : 'password'}
-                required
-                minLength={6}
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                placeholder="At least 6 characters"
-                className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 pr-10"
-              />
-              <button
-                type="button"
-                onClick={() => setShowNew(!showNew)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200"
-              >
-                {showNew ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-              </button>
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1.5">
-              Confirm New Password
-            </label>
-            <input
-              type="password"
+        <FormField label="New Password" required hint="Minimum 6 characters (different from current)">
+          <div className="relative">
+            <Input
+              type={showNew ? 'text' : 'password'}
               required
               minLength={6}
-              value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
-              placeholder="Confirm new password"
-              className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500"
+              maxLength={72}
+              autoComplete="new-password"
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              placeholder="Create a strong password"
+              className="pr-10"
             />
+            <button
+              type="button"
+              onClick={() => setShowNew((v) => !v)}
+              aria-label={showNew ? 'Hide new password' : 'Show new password'}
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-ink-subtle hover:text-ink"
+            >
+              {showNew ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+            </button>
           </div>
+        </FormField>
 
-          <button
-            type="submit"
-            disabled={loading || success}
-            className="w-full mt-2 py-3 px-4 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-medium text-sm rounded-xl shadow-lg shadow-indigo-600/30 transition duration-150 flex items-center justify-center space-x-2"
-          >
-            <Lock className="w-4 h-4" />
-            <span>{loading ? 'Updating Password...' : 'Save New Password & Continue'}</span>
-          </button>
-        </form>
-      </div>
-    </div>
+        <FormField label="Confirm New Password" required>
+          <Input
+            type="password"
+            required
+            minLength={6}
+            maxLength={72}
+            autoComplete="new-password"
+            value={confirmPassword}
+            onChange={(e) => setConfirmPassword(e.target.value)}
+            placeholder="Repeat new password"
+          />
+        </FormField>
+
+        <Button type="submit" size="md" loading={loading} disabled={success} className="w-full mt-2">
+          <Lock className="w-4 h-4" />
+          Save New Password &amp; Continue
+        </Button>
+      </form>
+    </Modal>
   );
 };

@@ -1,7 +1,7 @@
 import Complaint from '../models/Complaint.js';
 import User from '../models/User.js';
 import Tenant from '../models/Tenant.js';
-import Notification from '../models/Notification.js';
+import { saveAndNotify } from '../utils/outbox.js';
 import { logActivity } from '../utils/activityLogger.js';
 import { escapeRegex, isValidObjectId, handleControllerError } from '../utils/sanitize.js';
 
@@ -26,7 +26,7 @@ export const getComplaints = async (req, res) => {
     const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 20));
     const skip = (page - 1) * limit;
 
-    const query = {};
+    const query = { pgId: req.pgId };
 
     // IDOR Protection: Tenants only see their own complaints
     if (role === 'tenant') {
@@ -34,15 +34,27 @@ export const getComplaints = async (req, res) => {
     }
 
     if (status && status !== 'all') {
+      const allowedStatus = ['open', 'assigned', 'in-progress', 'waiting-for-parts', 'resolved', 'closed'];
+      if (typeof status !== 'string' || !allowedStatus.includes(status)) {
+        return res.status(400).json({ success: false, message: 'Invalid status filter' });
+      }
       query.status = status;
     }
     if (priority && priority !== 'all') {
+      const allowedPriority = ['low', 'medium', 'high', 'urgent'];
+      if (typeof priority !== 'string' || !allowedPriority.includes(priority)) {
+        return res.status(400).json({ success: false, message: 'Invalid priority filter' });
+      }
       query.priority = priority;
     }
     if (category && category !== 'all') {
+      const allowedCategory = ['plumbing', 'electrical', 'cleaning', 'internet', 'security', 'carpentry', 'appliance', 'other'];
+      if (typeof category !== 'string' || !allowedCategory.includes(category)) {
+        return res.status(400).json({ success: false, message: 'Invalid category filter' });
+      }
       query.category = category;
     }
-    if (search) {
+    if (search && typeof search === 'string') {
       const q = escapeRegex(search);
       query.$or = [
         { title: { $regex: q, $options: 'i' } },
@@ -52,12 +64,14 @@ export const getComplaints = async (req, res) => {
       ];
     }
 
-    const total = await Complaint.countDocuments(query);
-    const complaints = await Complaint.find(query)
-      .populate('assignedStaffId', 'name email role phone')
-      .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(limit);
+    const [total, complaints] = await Promise.all([
+      Complaint.countDocuments(query),
+      Complaint.find(query)
+        .populate('assignedStaffId', 'name email role phone')
+        .sort({ createdAt: -1, _id: -1 })
+        .skip(skip)
+        .limit(limit)
+    ]);
 
     return res.json({
       success: true,
@@ -84,7 +98,7 @@ export const getComplaintById = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Complaint not found' });
     }
 
-    const complaint = await Complaint.findById(id).populate('assignedStaffId', 'name email role phone');
+    const complaint = await Complaint.findOne({ _id: id, pgId: req.pgId }).populate('assignedStaffId', 'name email role phone');
 
     if (!complaint) {
       return res.status(404).json({ success: false, message: 'Complaint not found' });
@@ -114,9 +128,14 @@ export const createComplaint = async (req, res) => {
   try {
     const { title, description, category = 'other', priority = 'medium', roomNumber, attachments = [] } = req.body;
 
-    let assignedRoom = roomNumber;
+    let assignedRoom = req.user.role === 'tenant' ? '' : (roomNumber || '');
     if (!assignedRoom) {
-      const tenant = await Tenant.findOne({ userId: req.user._id });
+      const tenant = await Tenant.findOne({
+        pgId: req.pgId,
+        userId: req.user._id,
+        isActive: true,
+        status: { $in: ['active', 'notice-period'] }
+      }).select('roomNumber').lean();
       assignedRoom = tenant?.roomNumber || req.user.roomNumber || 'General';
     }
 
@@ -124,6 +143,7 @@ export const createComplaint = async (req, res) => {
     const effectivePriority = req.user.role === 'tenant' ? 'medium' : (priority?.toLowerCase() || 'medium');
 
     const complaint = await Complaint.create({
+      pgId: req.pgId,
       tenantId: req.user._id,
       tenantName: req.user.name,
       roomNumber: assignedRoom,
@@ -164,9 +184,9 @@ export const updateComplaintStatus = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Complaint not found' });
     }
 
-    const { status, resolutionNote = '', actualCost = 0 } = req.body;
+    const { status, resolutionNote, actualCost } = req.body;
 
-    const complaint = await Complaint.findById(id);
+    const complaint = await Complaint.findOne({ _id: id, pgId: req.pgId });
     if (!complaint) {
       return res.status(404).json({ success: false, message: 'Complaint not found' });
     }
@@ -183,29 +203,26 @@ export const updateComplaintStatus = async (req, res) => {
     }
 
     complaint.status = status;
-    if (resolutionNote) complaint.resolutionNote = resolutionNote.trim();
+    if (resolutionNote !== undefined && resolutionNote !== '') complaint.resolutionNote = resolutionNote.trim();
     if (actualCost !== undefined) complaint.actualCost = Number(actualCost);
-    if (req.body.priority && ['low', 'medium', 'high', 'urgent'].includes(req.body.priority.toLowerCase())) {
-      complaint.priority = req.body.priority.toLowerCase();
-    }
 
     if (status === 'resolved') {
       complaint.resolvedAt = new Date();
-    }
-    if (status === 'closed') {
+    } else if (status === 'closed') {
       complaint.closedAt = new Date();
+    } else {
+      complaint.resolvedAt = null;
+      complaint.closedAt = null;
+      complaint.tenantConfirmed = false;
     }
 
-    await complaint.save();
-
-    // Notify Tenant
-    await Notification.create({
+    await saveAndNotify(complaint, [{
       recipient: complaint.tenantId,
       type: 'complaint',
       title: `Complaint Status Update: ${status.toUpperCase()}`,
       message: `Your complaint #${complaint.ticketNumber || complaint._id} is now ${status}. ${resolutionNote ? `Note: ${resolutionNote}` : ''}`,
       link: '/complaints'
-    });
+    }]);
 
     await logActivity({
       user: req.user,
@@ -244,16 +261,23 @@ export const assignComplaint = async (req, res) => {
       });
     }
 
-    const complaint = await Complaint.findById(id);
+    const complaint = await Complaint.findOne({ _id: id, pgId: req.pgId });
     if (!complaint) {
       return res.status(404).json({ success: false, message: 'Complaint not found' });
     }
 
-    const staffUser = await User.findById(assignedStaffId);
+    if (['resolved', 'closed'].includes(complaint.status)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Cannot assign a resolved or closed complaint. Reopen it first.'
+      });
+    }
+
+    const staffUser = await User.findOne({ _id: assignedStaffId, pgId: req.pgId });
     if (!staffUser || (staffUser.role !== 'staff' && staffUser.role !== 'admin') || !staffUser.isActive) {
       return res.status(400).json({
         success: false,
-        message: 'Assigned user must be an active staff or administrator'
+        message: 'Assigned user must be an active staff or administrator of this PG'
       });
     }
 
@@ -263,16 +287,13 @@ export const assignComplaint = async (req, res) => {
       complaint.status = 'assigned';
     }
 
-    await complaint.save();
-
-    // Notify Tenant
-    await Notification.create({
+    await saveAndNotify(complaint, [{
       recipient: complaint.tenantId,
       type: 'complaint',
       title: 'Complaint Assigned',
       message: `Your complaint #${complaint.ticketNumber || complaint._id} has been assigned to ${staffUser.name}.`,
       link: '/complaints'
-    });
+    }]);
 
     await logActivity({
       user: req.user,
@@ -302,13 +323,15 @@ export const deleteComplaint = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Complaint not found' });
     }
 
-    const complaint = await Complaint.findById(id);
+    const complaint = await Complaint.findOne({ _id: id, pgId: req.pgId });
 
     if (!complaint) {
       return res.status(404).json({ success: false, message: 'Complaint not found' });
     }
 
-    await complaint.deleteOne();
+    complaint.archivedAt = new Date();
+    complaint.archivedBy = req.user._id;
+    await complaint.save();
 
     await logActivity({
       user: req.user,
@@ -337,7 +360,7 @@ export const confirmComplaintResolution = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Complaint not found' });
     }
 
-    const complaint = await Complaint.findById(id);
+    const complaint = await Complaint.findOne({ _id: id, pgId: req.pgId });
     if (!complaint) {
       return res.status(404).json({ success: false, message: 'Complaint not found' });
     }
@@ -353,18 +376,13 @@ export const confirmComplaintResolution = async (req, res) => {
     complaint.tenantConfirmed = true;
     complaint.status = 'closed';
     complaint.closedAt = new Date();
-    await complaint.save();
-
-    // Notify assigned staff if any
-    if (complaint.assignedStaffId) {
-      await Notification.create({
+    await saveAndNotify(complaint, [complaint.assignedStaffId && {
         recipient: complaint.assignedStaffId,
         type: 'complaint',
         title: 'Resolution Confirmed',
         message: `Tenant confirmed resolution of complaint #${complaint.ticketNumber || complaint._id}.`,
         link: '/complaints'
-      });
-    }
+      }]);
 
     return res.json({ success: true, message: 'Resolution confirmed. Complaint closed.', data: complaint });
   } catch (error) {
@@ -382,7 +400,7 @@ export const reopenComplaint = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Complaint not found' });
     }
 
-    const complaint = await Complaint.findById(id);
+    const complaint = await Complaint.findOne({ _id: id, pgId: req.pgId });
     if (!complaint) {
       return res.status(404).json({ success: false, message: 'Complaint not found' });
     }
@@ -398,18 +416,14 @@ export const reopenComplaint = async (req, res) => {
     complaint.status = 'in-progress';
     complaint.tenantConfirmed = false;
     complaint.resolvedAt = null;
-    await complaint.save();
-
-    // Notify assigned staff if any
-    if (complaint.assignedStaffId) {
-      await Notification.create({
+    complaint.closedAt = null;
+    await saveAndNotify(complaint, [complaint.assignedStaffId && {
         recipient: complaint.assignedStaffId,
         type: 'complaint',
         title: 'Complaint Reopened',
         message: `Tenant reopened complaint #${complaint.ticketNumber || complaint._id}. Please review.`,
         link: '/complaints'
-      });
-    }
+      }]);
 
     return res.json({ success: true, message: 'Complaint reopened successfully', data: complaint });
   } catch (error) {
@@ -429,19 +443,26 @@ export const getMyTasks = async (req, res) => {
     const skip = (page - 1) * limit;
 
     const query = {
+      pgId: req.pgId,
       assignedStaffId: userId,
       status: { $nin: ['resolved', 'closed'] }
     };
 
     if (status && status !== 'all') {
+      const allowedStatus = ['open', 'assigned', 'in-progress', 'waiting-for-parts', 'resolved', 'closed'];
+      if (typeof status !== 'string' || !allowedStatus.includes(status)) {
+        return res.status(400).json({ success: false, message: 'Invalid status filter' });
+      }
       query.status = status;
     }
 
-    const total = await Complaint.countDocuments(query);
-    const complaints = await Complaint.find(query)
-      .sort({ priority: -1, createdAt: -1 })
-      .skip(skip)
-      .limit(limit);
+    const [total, complaints] = await Promise.all([
+      Complaint.countDocuments(query),
+      Complaint.find(query)
+        .sort({ priorityRank: -1, createdAt: -1, _id: -1 })
+        .skip(skip)
+        .limit(limit)
+    ]);
 
     return res.json({
       success: true,
@@ -472,7 +493,7 @@ export const updateComplaintPriority = async (req, res) => {
       });
     }
 
-    const complaint = await Complaint.findById(id);
+    const complaint = await Complaint.findOne({ _id: id, pgId: req.pgId });
     if (!complaint) {
       return res.status(404).json({ success: false, message: 'Complaint not found' });
     }

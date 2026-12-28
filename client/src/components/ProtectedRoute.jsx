@@ -8,8 +8,9 @@ export const ProtectedRoute = ({ children, allowedRoles }) => {
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-900 text-white">
-        <div className="animate-spin rounded-full h-12 w-12 border-4 border-indigo-500 border-t-transparent"></div>
+      <div className="min-h-screen flex flex-col items-center justify-center bg-canvas text-ink gap-3">
+        <div className="w-9 h-9 rounded-full border-2 border-brand border-t-transparent animate-spin" />
+        <span className="text-xs font-medium text-ink-subtle">Loading workspace…</span>
       </div>
     );
   }

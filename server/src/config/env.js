@@ -6,6 +6,8 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const serverEnvPath = path.resolve(__dirname, '../../.env');
 
+// Hosting platforms must never default to development or automatic demo data.
+if (process.env.VERCEL || process.env.RENDER) process.env.NODE_ENV = 'production';
 // Load from server/.env or root .env
 dotenv.config({ path: serverEnvPath });
 dotenv.config();
@@ -22,7 +24,7 @@ if (!process.env.CLIENT_URL && process.env.VERCEL_URL) {
 }
 
 // Auto-detect test runner if not explicitly set
-if (!process.env.NODE_ENV && process.argv.some(arg => arg.includes('--test') || arg.includes('test'))) {
+if (!process.env.NODE_ENV && process.argv.includes('--test')) {
   process.env.NODE_ENV = 'test';
 }
 
@@ -56,6 +58,13 @@ export const validateEnv = () => {
     }
   }
 
+  if (process.env.NODE_ENV === 'production') {
+    if (process.env.REMOTE_AI_ENABLED === 'true' && !['GEMINI_API_KEY','GOOGLE_GEMINI_API_KEY','GOOGLE_API_KEY','GEMINI_KEY'].some(k=>process.env[k]?.trim())) missing.push('GEMINI_API_KEY');
+    if (process.env.DEMO_MODE === 'true') missing.push('DEMO_MODE=false');
+    if ((process.env.JWT_SECRET || '').trim().length < 32) missing.push('JWT_SECRET (32+ characters)');
+    if (process.env.CLIENT_URL?.split(',').some(origin => !/^https:\/\/[^\s/]+\/?$/.test(origin.trim())))
+      missing.push('HTTPS CLIENT_URL');
+  }
   if (missing.length > 0) {
     const errorMsg = `FATAL: Missing required environment variable(s): ${missing.join(', ')}`;
     console.error(`❌ ${errorMsg}`);
@@ -78,6 +87,6 @@ export const config = {
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '7d',
   mongoUri: process.env.MONGO_URI || process.env.MONGO_URL || process.env.MONGODB_URI || (process.env.NODE_ENV === 'test' ? 'mongodb://127.0.0.1:27017/pg_management_test' : ''),
   clientUrl: process.env.CLIENT_URL || (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : (process.env.NODE_ENV === 'production' ? '' : 'http://localhost:5173')),
-  geminiApiKey: process.env.GEMINI_API_KEY || '',
-  demoMode: process.env.DEMO_MODE === 'true' || (process.env.NODE_ENV !== 'production' && process.env.DEMO_MODE !== 'false')
+  geminiApiKey: process.env.GEMINI_API_KEY || process.env.GOOGLE_GEMINI_API_KEY || process.env.GOOGLE_API_KEY || process.env.GEMINI_KEY || '',
+  demoMode: process.env.NODE_ENV !== 'production' && process.env.DEMO_MODE === 'true'
 };

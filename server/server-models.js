@@ -1,0 +1,14 @@
+import './src/models/ActivityLog.js';
+import './src/models/Complaint.js';
+import './src/models/Expense.js';
+import './src/models/Invoice.js';
+import './src/models/Mess.js';
+import './src/models/Notice.js';
+import './src/models/Notification.js';
+import './src/models/PGSettings.js';
+import './src/models/Room.js';
+import './src/models/Tenant.js';
+import './src/models/User.js';
+import './src/models/PG.js';
+import './src/models/Visitor.js';
+import './src/models/Outbox.js';

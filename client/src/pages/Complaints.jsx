@@ -1,149 +1,234 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { motion, AnimatePresence } from 'framer-motion';
 import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
 import api from '../api/axios';
 import { ConfirmDeleteModal } from '../components/ConfirmDeleteModal';
-import { 
-  AlertCircle, 
-  Wrench, 
-  CheckCircle2, 
-  Clock, 
-  Plus, 
-  Search, 
-  Filter, 
-  Zap, 
-  Droplet, 
-  Wifi, 
-  ShieldAlert, 
-  Sparkles, 
-  Trash2, 
-  UserCheck, 
-  RefreshCw, 
-  X, 
-  Check, 
-  Layers, 
-  AlertTriangle,
-  ArrowRight,
-  Flame,
-  RotateCcw
+import { Pagination } from '../components/Pagination';
+import {
+  PageHeader,
+  StatCard,
+  Card,
+  Button,
+  Badge,
+  StatusBadge,
+  Input,
+  Select,
+  ListSkeleton,
+  EmptyState,
+  ErrorState,
+  GlidingTabs,
+  EASE_OUT,
+} from '../components/ui';
+import { ComplaintKanban } from '../features/complaints/ComplaintKanban';
+import {
+  RaiseComplaintModal,
+  AssignStaffModal,
+  ResolveTicketModal,
+} from '../features/complaints/ComplaintModals';
+import { formatCurrency, formatDate } from '../config/brand';
+import {
+  Wrench,
+  CheckCircle2,
+  Clock,
+  Plus,
+  Search,
+  Zap,
+  Droplet,
+  Wifi,
+  ShieldAlert,
+  Sparkles,
+  Trash2,
+  UserCheck,
+  RefreshCw,
+  Check,
+  RotateCcw,
+  AlertCircle,
+  ClipboardList,
+  LayoutList,
+  Columns3,
 } from 'lucide-react';
 
-const CATEGORY_ICONS = {
-  electrical: { label: 'Electrical', icon: Zap, color: 'bg-amber-500/10 text-amber-400 border-amber-500/20' },
-  plumbing: { label: 'Plumbing', icon: Droplet, color: 'bg-blue-500/10 text-blue-400 border-blue-500/20' },
-  cleaning: { label: 'Cleaning', icon: Sparkles, color: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' },
-  internet: { label: 'WiFi / Internet', icon: Wifi, color: 'bg-cyan-500/10 text-cyan-400 border-cyan-500/20' },
-  security: { label: 'Security', icon: ShieldAlert, color: 'bg-rose-500/10 text-rose-400 border-rose-500/20' },
-  carpentry: { label: 'Carpentry', icon: Wrench, color: 'bg-orange-500/10 text-orange-400 border-orange-500/20' },
-  appliance: { label: 'Appliance', icon: Zap, color: 'bg-violet-500/10 text-violet-400 border-violet-500/20' },
-  other: { label: 'General', icon: Wrench, color: 'bg-slate-800 text-slate-400 border-slate-700' }
+const CATEGORY_META = {
+  electrical: {
+    label: 'Electrical',
+    icon: Zap,
+    tone: 'bg-amber-50 text-amber-600 border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30',
+  },
+  plumbing: {
+    label: 'Plumbing',
+    icon: Droplet,
+    tone: 'bg-sky-50 text-sky-600 border-sky-200 dark:bg-sky-500/15 dark:text-sky-300 dark:border-sky-500/30',
+  },
+  cleaning: {
+    label: 'Cleaning',
+    icon: Sparkles,
+    tone: 'bg-emerald-50 text-emerald-600 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30',
+  },
+  internet: {
+    label: 'WiFi / Internet',
+    icon: Wifi,
+    tone: 'bg-cyan-50 text-cyan-600 border-cyan-200 dark:bg-cyan-500/15 dark:text-cyan-300 dark:border-cyan-500/30',
+  },
+  security: {
+    label: 'Security',
+    icon: ShieldAlert,
+    tone: 'bg-rose-50 text-rose-600 border-rose-200 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30',
+  },
+  carpentry: {
+    label: 'Carpentry',
+    icon: Wrench,
+    tone: 'bg-orange-50 text-orange-600 border-orange-200 dark:bg-orange-500/15 dark:text-orange-300 dark:border-orange-500/30',
+  },
+  appliance: {
+    label: 'Appliance',
+    icon: Zap,
+    tone: 'bg-accent-soft text-accent border-accent/25',
+  },
+  other: {
+    label: 'General',
+    icon: Wrench,
+    tone: 'bg-surface-muted text-ink-muted border-line',
+  },
 };
+
+const STATUS_TABS = [
+  { id: 'all', label: 'All' },
+  { id: 'open', label: 'Open' },
+  { id: 'assigned', label: 'Assigned' },
+  { id: 'in-progress', label: 'In Progress' },
+  { id: 'waiting-for-parts', label: 'Waiting Parts' },
+  { id: 'resolved', label: 'Resolved' },
+  { id: 'closed', label: 'Closed' },
+];
+
+const PAGE_SIZE = 10;
 
 export const Complaints = () => {
   const { user } = useAuth();
+  const toast = useToast();
+  const [searchParams] = useSearchParams();
   const isAdmin = user?.role === 'admin';
   const isStaff = user?.role === 'staff';
   const isTenant = user?.role === 'tenant';
 
   const [complaints, setComplaints] = useState([]);
+  const [staffList, setStaffList] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('all');
+  const [error, setError] = useState('');
+
+  const [search, setSearch] = useState(() => searchParams.get('search') || '');
+  const [statusFilter, setStatusFilter] = useState(() => searchParams.get('status') || 'all');
   const [priorityFilter, setPriorityFilter] = useState('all');
   const [categoryFilter, setCategoryFilter] = useState('all');
+  const [viewMode, setViewMode] = useState('list');
+  const [page, setPage] = useState(1);
 
   // Modals
-  const [deleteTargetId, setDeleteTargetId] = useState(null);
-  const [actualCost, setActualCost] = useState(0);
   const [isRaiseOpen, setIsRaiseOpen] = useState(false);
   const [isAssignOpen, setIsAssignOpen] = useState(false);
   const [isResolveOpen, setIsResolveOpen] = useState(false);
   const [selectedTicket, setSelectedTicket] = useState(null);
-
-  // Forms
-  const [formData, setFormData] = useState({
-    title: '',
-    category: 'electrical',
-    priority: 'medium',
-    roomNumber: '',
-    description: ''
-  });
-
-  const [staffList, setStaffList] = useState([]);
-  const [selectedStaffId, setSelectedStaffId] = useState('');
-  const [resolutionNote, setResolutionNote] = useState('');
+  const [deleteTargetId, setDeleteTargetId] = useState(null);
   const [submitting, setSubmitting] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [modalError, setModalError] = useState('');
 
-  const fetchComplaints = async () => {
+  const fetchComplaints = useCallback(async () => {
     try {
       setLoading(true);
-      const res = await api.get('/complaints');
-      if (res.data?.success) setComplaints(res.data.data);
+      setError('');
+      const res = await api.getAll('/complaints');
+      if (res.data?.success) {
+        setComplaints(res.data.data || []);
+      }
     } catch (err) {
-      console.error('Failed to load complaints:', err);
+      setError(err.response?.data?.message || 'Failed to load maintenance tickets.');
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
-  const fetchStaffList = async () => {
+  const fetchStaffList = useCallback(async () => {
     try {
       const res = await api.get('/auth/staff');
-      if (res.data?.success && res.data.data.length > 0) {
-        setStaffList(res.data.data);
-        setSelectedStaffId(res.data.data[0]._id);
+      if (res.data?.success) {
+        setStaffList(res.data.data || []);
       }
     } catch (err) {
       console.error('Failed to load staff list:', err);
     }
-  };
+  }, []);
 
   useEffect(() => {
     fetchComplaints();
-    if (user?.role === 'admin' || user?.role === 'staff') {
+    if (isAdmin || isStaff) {
       fetchStaffList();
     }
-  }, [user]);
+  }, [fetchComplaints, fetchStaffList, isAdmin, isStaff]);
 
-  // Counts for KPIs
-  const totalCount = complaints.length;
-  const openCount = complaints.filter(c => c.status === 'open').length;
-  const inProgressCount = complaints.filter(c => c.status === 'in-progress').length;
-  const resolvedCount = complaints.filter(c => c.status === 'resolved').length;
-  const urgentCount = complaints.filter(c => (c.priority === 'high' || c.priority === 'urgent') && c.status !== 'resolved').length;
+  useEffect(() => {
+    setPage(1);
+  }, [search, statusFilter, priorityFilter, categoryFilter]);
 
-  const filteredComplaints = complaints.filter((c) => {
-    const q = search.toLowerCase();
-    const matchesSearch = 
-      c.title.toLowerCase().includes(q) || 
-      c.description.toLowerCase().includes(q) ||
-      (c.roomNumber && c.roomNumber.includes(q)) ||
-      (c.tenantName && c.tenantName.toLowerCase().includes(q));
-    const matchesStatus = statusFilter === 'all' || c.status === statusFilter;
-    const matchesPriority = priorityFilter === 'all' || c.priority === priorityFilter;
-    const matchesCategory = categoryFilter === 'all' || c.category === categoryFilter;
-    return matchesSearch && matchesStatus && matchesPriority && matchesCategory;
-  });
-  const openRaiseModal = () => {
-    setFormData({
-      title: '',
-      category: 'electrical',
-      priority: 'medium',
-      roomNumber: user?.roomNumber || '102',
-      description: ''
+  const counts = useMemo(() => {
+    const open = complaints.filter((c) => c.status === 'open').length;
+    const active = complaints.filter((c) =>
+      ['assigned', 'in-progress', 'waiting-for-parts'].includes(c.status)
+    ).length;
+    const done = complaints.filter((c) =>
+      ['resolved', 'closed'].includes(c.status)
+    ).length;
+    return { total: complaints.length, open, active, done };
+  }, [complaints]);
+
+  const boardTickets = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return complaints.filter((c) => {
+      const matchesSearch =
+        !q ||
+        (c.title || '').toLowerCase().includes(q) ||
+        (c.description || '').toLowerCase().includes(q) ||
+        String(c.roomNumber || '').toLowerCase().includes(q) ||
+        (c.tenantName || '').toLowerCase().includes(q) ||
+        String(c.ticketNumber || '').toLowerCase().includes(q);
+      const matchesPriority = priorityFilter === 'all' || c.priority === priorityFilter;
+      const matchesCategory = categoryFilter === 'all' || c.category === categoryFilter;
+      return matchesSearch && matchesPriority && matchesCategory;
     });
-    setModalError('');
-    setIsRaiseOpen(true);
+  }, [complaints, search, priorityFilter, categoryFilter]);
+
+  const filteredComplaints = useMemo(
+    () => boardTickets.filter((c) => statusFilter === 'all' || c.status === statusFilter),
+    [boardTickets, statusFilter]
+  );
+
+  const pagedComplaints = useMemo(() => {
+    const start = (page - 1) * PAGE_SIZE;
+    return filteredComplaints.slice(start, start + PAGE_SIZE);
+  }, [filteredComplaints, page]);
+
+  const hasFilters =
+    search.trim() !== '' ||
+    statusFilter !== 'all' ||
+    priorityFilter !== 'all' ||
+    categoryFilter !== 'all';
+
+  const resetFilters = () => {
+    setSearch('');
+    setStatusFilter('all');
+    setPriorityFilter('all');
+    setCategoryFilter('all');
   };
 
-  const handleRaiseSubmit = async (e) => {
-    e.preventDefault();
+  const handleRaiseSubmit = async (payload) => {
     setModalError('');
     setSubmitting(true);
     try {
-      const payload = isTenant ? { ...formData, priority: undefined } : formData;
       await api.post('/complaints', payload);
       setIsRaiseOpen(false);
+      toast.success('Maintenance ticket submitted');
       fetchComplaints();
     } catch (err) {
       setModalError(err.response?.data?.message || err.message || 'Failed to raise complaint');
@@ -155,651 +240,572 @@ export const Complaints = () => {
   const handlePriorityChange = async (ticketId, newPriority) => {
     try {
       await api.patch(`/complaints/${ticketId}/priority`, { priority: newPriority });
+      toast.success('Priority updated');
       fetchComplaints();
     } catch (err) {
-      alert(err.response?.data?.message || 'Failed to update priority');
+      toast.error(err.response?.data?.message || 'Failed to update priority');
     }
   };
 
-  const handleAssignSubmit = async (e) => {
-    e.preventDefault();
-    if (!selectedStaffId) {
-      alert('Please select a staff member');
-      return;
-    }
+  const handleAssignSubmit = async (assignedStaffId) => {
+    if (!selectedTicket) return;
+    setModalError('');
     setSubmitting(true);
     try {
-      await api.patch('/complaints/' + selectedTicket._id + '/assign', { assignedStaffId: selectedStaffId });
+      await api.patch(`/complaints/${selectedTicket._id}/assign`, { assignedStaffId });
       setIsAssignOpen(false);
+      setSelectedTicket(null);
+      toast.success('Staff assigned to ticket');
       fetchComplaints();
     } catch (err) {
-      alert(err.response?.data?.message || 'Failed to assign staff');
+      setModalError(err.response?.data?.message || 'Failed to assign staff');
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleResolveSubmit = async (e) => {
-    e.preventDefault();
+  const handleResolveSubmit = async ({ resolutionNote, actualCost }) => {
+    if (!selectedTicket) return;
+    setModalError('');
     setSubmitting(true);
     try {
-      await api.patch('/complaints/' + selectedTicket._id + '/status', {
+      await api.patch(`/complaints/${selectedTicket._id}/status`, {
         status: 'resolved',
-        resolutionNote: resolutionNote || 'Resolved and inspected by maintenance team.',
-        actualCost: Number(actualCost) || 0
+        resolutionNote,
+        actualCost,
       });
       setIsResolveOpen(false);
-      setActualCost(0);
-      setResolutionNote('');
+      setSelectedTicket(null);
+      toast.success('Ticket marked as resolved');
       fetchComplaints();
     } catch (err) {
-      alert('Failed to resolve complaint');
+      setModalError(err.response?.data?.message || 'Failed to resolve ticket');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleQuickStatus = async (ticket, nextStatus) => {
+    try {
+      await api.patch(`/complaints/${ticket._id}/status`, { status: nextStatus });
+      toast.success(`Ticket moved to ${nextStatus.replaceAll('-', ' ')}`);
+      fetchComplaints();
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to update ticket status');
     }
   };
 
   const handleConfirmResolution = async (ticketId) => {
     try {
       await api.patch(`/complaints/${ticketId}/confirm`);
+      toast.success('Resolution confirmed and ticket closed');
       fetchComplaints();
     } catch (err) {
-      alert(err.response?.data?.message || 'Failed to confirm resolution');
+      toast.error(err.response?.data?.message || 'Failed to confirm resolution');
     }
   };
 
   const handleReopenComplaint = async (ticketId) => {
     try {
       await api.patch(`/complaints/${ticketId}/reopen`);
+      toast.info('Ticket reopened for review');
       fetchComplaints();
     } catch (err) {
-      alert(err.response?.data?.message || 'Failed to reopen complaint');
-    }
-  };
-
-  const handleQuickStatus = async (ticket, nextStatus) => {
-    try {
-      await api.patch('/complaints/' + ticket._id + '/status', { status: nextStatus });
-      fetchComplaints();
-    } catch (err) {
-      alert('Failed to update status');
+      toast.error(err.response?.data?.message || 'Failed to reopen ticket');
     }
   };
 
   const handleDeleteConfirm = async () => {
     if (!deleteTargetId) return;
+    setDeleting(true);
     try {
-      await api.delete('/complaints/' + deleteTargetId);
+      await api.delete(`/complaints/${deleteTargetId}`);
       setDeleteTargetId(null);
+      toast.success('Complaint deleted');
       fetchComplaints();
     } catch (err) {
-      alert('Failed to delete complaint');
+      toast.error(err.response?.data?.message || 'Failed to delete complaint');
+    } finally {
+      setDeleting(false);
     }
   };
-  return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 mb-1">
-            <span className="text-xs font-semibold uppercase tracking-wider text-rose-400 bg-rose-500/10 px-2.5 py-0.5 rounded-full border border-rose-500/20">
-              Module 7 • Maintenance & Complaints Hub
-            </span>
-          </div>
-          <h2 className="text-2xl md:text-3xl font-extrabold text-slate-100 tracking-tight flex items-center gap-2.5">
-            <Wrench className="w-7 h-7 text-rose-400" />
-            {isTenant ? 'My Maintenance Requests' : 'Complaints & Maintenance Hub'}
-          </h2>
-          <p className="text-sm text-slate-400 mt-1">
-            {isTenant 
-              ? 'Raise room maintenance tickets, track live progress, and get electrical/plumbing issues fixed.'
-              : 'Monitor hostel maintenance tickets, assign tasks to caretakers, and track resolution lifecycles.'}
-          </p>
-        </div>
 
-        <button
-          onClick={openRaiseModal}
-          className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-rose-600 to-red-600 hover:from-rose-500 hover:to-red-500 text-white text-xs font-bold flex items-center gap-1.5 shadow-lg shadow-rose-600/25 transition-all shrink-0"
-        >
-          <Plus className="w-4 h-4" />
-          Raise Complaint
-        </button>
-      </div>
+  return (
+    <div className="space-y-6 sd-fade-in">
+      <PageHeader
+        badge="Maintenance & SLA"
+        title={isTenant ? 'My Maintenance Requests' : 'Complaints & Maintenance'}
+        subtitle={
+          isTenant
+            ? 'Raise room maintenance tickets, track live repair progress, and confirm resolutions.'
+            : 'Triage resident maintenance tickets, assign caretakers, and monitor turnaround SLA.'
+        }
+        actions={
+          <>
+            {!isTenant && (
+              <GlidingTabs
+                layoutId="complaints-view-mode"
+                value={viewMode}
+                onChange={setViewMode}
+                items={[
+                  { id: 'list', label: 'List', icon: LayoutList },
+                  { id: 'board', label: 'Board', icon: Columns3 },
+                ]}
+              />
+            )}
+            <Button
+              variant="secondary"
+              size="icon"
+              onClick={fetchComplaints}
+              disabled={loading}
+              aria-label="Refresh tickets"
+              title="Refresh tickets"
+            >
+              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin text-brand' : ''}`} />
+            </Button>
+            <Button
+              onClick={() => {
+                setModalError('');
+                setIsRaiseOpen(true);
+              }}
+            >
+              <Plus className="w-4 h-4" />
+              Raise Complaint
+            </Button>
+          </>
+        }
+      />
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-        <div className="p-4 rounded-2xl bg-slate-900/80 border border-slate-800">
-          <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider block mb-1">Total Logged</span>
-          <span className="text-2xl font-bold text-slate-100">{totalCount} Tickets</span>
-        </div>
-
-        <div className="p-4 rounded-2xl bg-slate-900/80 border border-slate-800">
-          <span className="text-xs font-semibold text-rose-400 uppercase tracking-wider block mb-1">Open / Unassigned</span>
-          <span className="text-2xl font-bold text-rose-400">{openCount} Pending</span>
-        </div>
-
-        <div className="p-4 rounded-2xl bg-slate-900/80 border border-slate-800">
-          <span className="text-xs font-semibold text-amber-400 uppercase tracking-wider block mb-1">In Progress</span>
-          <span className="text-2xl font-bold text-amber-400">{inProgressCount} Active</span>
-        </div>
-
-        <div className="p-4 rounded-2xl bg-slate-900/80 border border-slate-800">
-          <span className="text-xs font-semibold text-emerald-400 uppercase tracking-wider block mb-1">Resolved</span>
-          <span className="text-2xl font-bold text-emerald-400">{resolvedCount} Fixed</span>
-        </div>
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <StatCard
+          label="Total Logged"
+          value={counts.total}
+          hint="All recorded tickets"
+          icon={ClipboardList}
+          tone="brand"
+        />
+        <StatCard
+          label="Open Queue"
+          value={counts.open}
+          hint="Awaiting assignment"
+          icon={AlertCircle}
+          tone="danger"
+        />
+        <StatCard
+          label="In Progress"
+          value={counts.active}
+          hint="Assigned, active & parts"
+          icon={Clock}
+          tone="warning"
+        />
+        <StatCard
+          label="Resolved & Closed"
+          value={counts.done}
+          hint="Completed tickets"
+          icon={CheckCircle2}
+          tone="success"
+        />
       </div>
 
-      {/* Search and Filters */}
-      <div className="p-4 rounded-2xl bg-slate-900/80 border border-slate-800 flex flex-col lg:flex-row gap-3 items-center justify-between">
-        <div className="relative w-full lg:w-72">
-          <Search className="w-4 h-4 absolute left-3.5 top-3 text-slate-500" />
-          <input
-            type="text"
-            placeholder="Search ticket title, room #, resident..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-10 pr-4 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-rose-500"
-          />
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
-          {/* Category Filter */}
-          <select
-            value={categoryFilter}
-            onChange={(e) => setCategoryFilter(e.target.value)}
-            className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-300 focus:outline-none focus:border-rose-500"
-          >
-            <option value="all">All Categories</option>
-            <option value="electrical">Electrical</option>
-            <option value="plumbing">Plumbing</option>
-            <option value="cleaning">Cleaning</option>
-            <option value="internet">Internet & WiFi</option>
-            <option value="security">Security</option>
-            <option value="carpentry">Carpentry</option>
-            <option value="appliance">Appliance</option>
-            <option value="other">General</option>
-          </select>
-
-          {/* Priority Filter */}
-          <select
-            value={priorityFilter}
-            onChange={(e) => setPriorityFilter(e.target.value)}
-            className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-300 focus:outline-none focus:border-rose-500"
-          >
-            <option value="all">All Priorities</option>
-            <option value="urgent">Urgent</option>
-            <option value="high">High</option>
-            <option value="medium">Medium</option>
-            <option value="low">Low</option>
-          </select>
-
-          {/* Status Filter Tabs */}
-          <div className="flex items-center gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800 overflow-x-auto">
-            {['all', 'open', 'assigned', 'in-progress', 'waiting-for-parts', 'resolved', 'closed'].map((st) => (
-              <button
-                key={st}
-                onClick={() => setStatusFilter(st)}
-                className={`px-2.5 py-1 rounded-lg text-xs font-semibold capitalize whitespace-nowrap transition-all ${
-                  statusFilter === st
-                    ? 'bg-rose-600 text-white shadow-sm'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                {st}
-              </button>
-            ))}
+      {/* Filters */}
+      <Card className="p-4 space-y-3">
+        <div className="flex flex-col lg:flex-row gap-3 items-stretch lg:items-center justify-between">
+          <div className="relative w-full lg:w-80">
+            <Search className="w-4 h-4 text-ink-subtle absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Input
+              type="text"
+              placeholder="Search title, room, resident, ticket #..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="pl-10"
+              aria-label="Search complaints"
+            />
           </div>
 
-          <button
-            onClick={fetchComplaints}
-            title="Reload Complaints"
-            className="p-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-400 hover:text-slate-200"
-          >
-            <RefreshCw className="w-4 h-4" />
-          </button>
-        </div>
-      </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Select
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value)}
+              aria-label="Filter by category"
+              className="w-auto min-w-[140px] py-2 text-xs"
+            >
+              <option value="all">All Categories</option>
+              <option value="electrical">Electrical</option>
+              <option value="plumbing">Plumbing</option>
+              <option value="cleaning">Cleaning</option>
+              <option value="internet">WiFi / Internet</option>
+              <option value="security">Security</option>
+              <option value="carpentry">Carpentry</option>
+              <option value="appliance">Appliance</option>
+              <option value="other">General</option>
+            </Select>
 
-      {/* Ticket Cards */}
-      {loading ? (
-        <div className="min-h-[30vh] flex flex-col items-center justify-center gap-2">
-          <div className="animate-spin rounded-full h-8 w-8 border-4 border-rose-500 border-t-transparent"></div>
-          <p className="text-xs text-slate-400">Loading complaints tickets...</p>
+            <Select
+              value={priorityFilter}
+              onChange={(e) => setPriorityFilter(e.target.value)}
+              aria-label="Filter by priority"
+              className="w-auto min-w-[130px] py-2 text-xs"
+            >
+              <option value="all">All Priorities</option>
+              <option value="urgent">Urgent</option>
+              <option value="high">High</option>
+              <option value="medium">Medium</option>
+              <option value="low">Low</option>
+            </Select>
+
+            {hasFilters && (
+              <Button variant="ghost" size="xs" onClick={resetFilters}>
+                Clear
+              </Button>
+            )}
+          </div>
         </div>
-      ) : filteredComplaints.length === 0 ? (
-        <div className="p-12 text-center rounded-2xl bg-slate-900/40 border border-slate-800">
-          <CheckCircle2 className="w-10 h-10 text-emerald-500/60 mx-auto mb-2" />
-          <p className="text-sm font-semibold text-slate-300">No complaints matching your criteria</p>
-          <p className="text-xs text-slate-500 mt-1">All systems operational or try adjusting filters.</p>
-        </div>
+
+        {viewMode === 'list' && (
+          <GlidingTabs
+            layoutId="complaints-status-tab"
+            value={statusFilter}
+            onChange={setStatusFilter}
+            items={STATUS_TABS}
+            className="flex w-full sm:w-fit"
+          />
+        )}
+      </Card>
+
+      {/* Tickets List / Kanban Board */}
+      {error ? (
+        <ErrorState title="Could not load complaints" message={error} onRetry={fetchComplaints} />
+      ) : loading ? (
+        <ListSkeleton rows={4} />
+      ) : (viewMode === 'board' && !isTenant ? boardTickets.length === 0 : filteredComplaints.length === 0) ? (
+        <EmptyState
+          icon={CheckCircle2}
+          title={hasFilters ? 'No tickets match your filters' : 'No maintenance requests yet'}
+          description={
+            hasFilters
+              ? 'Try clearing or widening your search and filter selections.'
+              : 'All systems operational. Raise a ticket if something needs attention.'
+          }
+          action={
+            hasFilters ? (
+              <Button variant="secondary" onClick={resetFilters}>
+                Reset Filters
+              </Button>
+            ) : (
+              <Button onClick={() => setIsRaiseOpen(true)}>
+                <Plus className="w-4 h-4" />
+                Raise Complaint
+              </Button>
+            )
+          }
+        />
+      ) : viewMode === 'board' && !isTenant ? (
+        <ComplaintKanban
+          tickets={boardTickets}
+          canManage={isAdmin || isStaff}
+          isAdmin={isAdmin}
+          onMoveStatus={handleQuickStatus}
+          onOpenAssign={(ticket) => {
+            setSelectedTicket(ticket);
+            setModalError('');
+            setIsAssignOpen(true);
+          }}
+          onOpenResolve={(ticket) => {
+            setSelectedTicket(ticket);
+            setModalError('');
+            setIsResolveOpen(true);
+          }}
+        />
       ) : (
         <div className="space-y-4">
-          {filteredComplaints.map((ticket) => {
-            const meta = CATEGORY_ICONS[ticket.category] || CATEGORY_ICONS.other;
+          <AnimatePresence mode="popLayout">
+          {pagedComplaints.map((ticket) => {
+            const meta = CATEGORY_META[ticket.category] || CATEGORY_META.other;
             const Icon = meta.icon;
-            const isUrgent = ticket.priority === 'urgent' || ticket.priority === 'high';
             const isResolved = ticket.status === 'resolved';
+            const isClosed = ticket.status === 'closed';
+            const isInProgress = ['assigned', 'in-progress', 'waiting-for-parts'].includes(ticket.status);
+            const stepIndex = isResolved || isClosed ? 2 : isInProgress ? 1 : 0;
+            const stepPct = stepIndex === 2 ? '100%' : stepIndex === 1 ? '50%' : '0%';
 
             return (
-              <div
+              <motion.div
+                layout="position"
                 key={ticket._id}
-                className="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 hover:border-slate-700 transition-all space-y-4 shadow-md"
+                initial={{ opacity: 0, y: 8, scale: 0.985 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.97, y: -6 }}
+                transition={{ duration: 0.2, ease: EASE_OUT }}
               >
-                {/* Top Row: Category, Title, Priority, Status */}
+              <Card hover className="p-5 space-y-4">
+                {/* Header row */}
                 <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                  <div className="flex items-start gap-3.5">
-                    <div className={`w-11 h-11 rounded-xl ${meta.color} flex items-center justify-center shrink-0 mt-0.5`}>
+                  <div className="flex items-start gap-3.5 min-w-0">
+                    <div className={`w-11 h-11 rounded-xl border flex items-center justify-center shrink-0 mt-0.5 ${meta.tone}`}>
                       <Icon className="w-5 h-5" />
                     </div>
 
-                    <div>
+                    <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="text-base font-bold text-slate-100">{ticket.title}</h3>
-                        <span className="text-xs font-semibold text-indigo-400 bg-indigo-500/10 px-2 py-0.5 rounded-md border border-indigo-500/20">
-                          Room #{ticket.roomNumber}
-                        </span>
-                        {(isAdmin || isStaff) ? (
-                          <div className="flex items-center gap-1.5 bg-slate-800/80 px-2.5 py-1 rounded-full border border-slate-700">
-                            <span className="text-[10px] text-slate-400 font-semibold uppercase">Priority:</span>
-                            <select
-                              value={ticket.priority || 'medium'}
-                              onChange={(e) => handlePriorityChange(ticket._id, e.target.value)}
-                              className={`text-[10px] font-bold uppercase tracking-wider px-1 py-0.5 rounded bg-transparent focus:outline-none cursor-pointer ${
-                                ticket.priority === 'urgent' ? 'text-rose-400' :
-                                ticket.priority === 'high' ? 'text-amber-400' :
-                                ticket.priority === 'low' ? 'text-blue-400' :
-                                'text-emerald-400'
-                              }`}
-                              title="Set by Admin: Change priority"
-                            >
-                              <option value="low" className="bg-slate-900 text-slate-200">Low</option>
-                              <option value="medium" className="bg-slate-900 text-slate-200">Medium</option>
-                              <option value="high" className="bg-slate-900 text-slate-200">High</option>
-                              <option value="urgent" className="bg-slate-900 text-slate-200">Urgent</option>
-                            </select>
-                          </div>
+                        <h3 className="text-base font-bold text-ink">{ticket.title}</h3>
+                        {ticket.ticketNumber && (
+                          <Badge tone="neutral">#{ticket.ticketNumber}</Badge>
+                        )}
+                        {ticket.roomNumber && (
+                          <Badge tone="brand">Room #{ticket.roomNumber}</Badge>
+                        )}
+                        {(isAdmin || isStaff) && !isClosed ? (
+                          <select
+                            value={ticket.priority || 'medium'}
+                            onChange={(e) => handlePriorityChange(ticket._id, e.target.value)}
+                            aria-label={`Priority for ${ticket.title}`}
+                            className="bg-surface-muted border border-line rounded-full px-2.5 py-0.5 text-[11px] font-semibold text-ink focus:outline-none focus:border-brand cursor-pointer"
+                          >
+                            <option value="low">Low Priority</option>
+                            <option value="medium">Medium Priority</option>
+                            <option value="high">High Priority</option>
+                            <option value="urgent">Urgent Priority</option>
+                          </select>
                         ) : (
-                          <span className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border flex items-center gap-1 ${
-                            isUrgent ? 'bg-rose-500/10 text-rose-400 border-rose-500/20' : 'bg-slate-800 text-slate-400 border-slate-700'
-                          }`}>
-                            {isUrgent && <Flame className="w-3 h-3 text-rose-400 animate-pulse" />}
-                            {ticket.priority} Priority
-                          </span>
+                          <StatusBadge
+                            status={ticket.priority || 'medium'}
+                            label={`${String(ticket.priority || 'medium').toUpperCase()} Priority`}
+                            dot={ticket.priority === 'urgent' || ticket.priority === 'high'}
+                          />
                         )}
                       </div>
 
-                      <p className="text-xs text-slate-300 mt-1.5 leading-relaxed">{ticket.description}</p>
+                      <p className="text-sm text-ink-muted mt-1.5 leading-relaxed">
+                        {ticket.description}
+                      </p>
 
-                      <p className="text-[11px] text-slate-500 mt-2 flex flex-wrap items-center gap-2">
-                        <span>Resident: <strong className="text-slate-400">{ticket.tenantName}</strong></span>
-                        <span>•</span>
-                        <span>Logged: {new Date(ticket.createdAt).toLocaleDateString()}</span>
-                        <span>•</span>
-                        <span>Assigned Staff: <strong className="text-slate-300">{ticket.assignedStaffId?.name || 'Unassigned'}</strong></span>
+                      <p className="text-xs text-ink-subtle mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                        <span>
+                          Resident: <strong className="text-ink font-medium">{ticket.tenantName || '—'}</strong>
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>{meta.label}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>Logged {formatDate(ticket.createdAt)}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>
+                          Assigned:{' '}
+                          <strong className="text-ink font-medium">
+                            {ticket.assignedStaffId?.name || 'Unassigned'}
+                          </strong>
+                        </span>
                       </p>
                     </div>
                   </div>
 
-                  {/* Status Badge */}
-                  <span
-                    className={`self-start sm:self-auto text-[11px] font-bold uppercase tracking-wider px-3 py-1 rounded-full border ${
-                      isResolved
-                        ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
-                        : ticket.status === 'in-progress'
-                        ? 'bg-amber-500/10 text-amber-400 border-amber-500/20'
-                        : 'bg-rose-500/10 text-rose-400 border-rose-500/20'
-                    }`}
-                  >
-                    {ticket.status}
-                  </span>
+                  <StatusBadge status={ticket.status} className="self-start shrink-0" />
                 </div>
 
-                {/* 3-Step Visual Progress Stepper */}
-                <div className="p-3 rounded-xl bg-slate-950/60 border border-slate-800/80">
-                  <div className="grid grid-cols-3 text-center text-xs font-semibold gap-2">
-                    <div className={`p-2 rounded-lg flex items-center justify-center gap-1.5 ${ticket.status === 'open' ? 'bg-rose-500/20 text-rose-300 border border-rose-500/30' : 'bg-slate-900 text-slate-400'}`}>
-                      <span>1. Ticket Logged</span>
-                    </div>
-
-                    <div className={`p-2 rounded-lg flex items-center justify-center gap-1.5 ${ticket.status === 'in-progress' ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30' : isResolved ? 'bg-slate-900 text-slate-300' : 'bg-slate-900/40 text-slate-600'}`}>
-                      <span>2. In Progress</span>
-                    </div>
-
-                    <div className={`p-2 rounded-lg flex items-center justify-center gap-1.5 ${isResolved ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' : 'bg-slate-900/40 text-slate-600'}`}>
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      <span>3. Resolved</span>
-                    </div>
+                {/* Sleek Connected Progress Rail */}
+                <div className="px-4 py-3.5 rounded-xl bg-surface-muted/50 border border-line dark:border-white/[0.06] space-y-2.5">
+                  <div className="relative flex items-center justify-between">
+                    <div aria-hidden="true" className="absolute left-3 right-3 top-2.5 h-[2px] bg-line rounded-full" />
+                    <div
+                      aria-hidden="true"
+                      className={`absolute left-3 top-2.5 h-[2px] rounded-full transition-all duration-500 ${
+                        stepIndex === 2 ? 'bg-emerald-500' : stepIndex === 1 ? 'bg-amber-500' : 'bg-rose-500'
+                      }`}
+                      style={{ width: stepIndex === 0 ? '0%' : stepIndex === 1 ? 'calc(50% - 12px)' : 'calc(100% - 24px)' }}
+                    />
+                    {[
+                      { label: 'Ticket Logged', done: stepIndex >= 0, active: stepIndex === 0, dotColor: 'bg-rose-500 ring-rose-500/20' },
+                      {
+                        label: ticket.status === 'assigned' ? 'Assigned' : ticket.status === 'waiting-for-parts' ? 'Waiting Parts' : 'In Progress',
+                        done: stepIndex >= 1,
+                        active: stepIndex === 1,
+                        dotColor: 'bg-amber-500 ring-amber-500/20',
+                      },
+                      { label: isClosed ? 'Closed' : 'Resolved', done: stepIndex >= 2, active: stepIndex === 2, dotColor: 'bg-emerald-500 ring-emerald-500/20' },
+                    ].map((node, idx) => (
+                      <div key={node.label} className={`relative z-10 flex flex-col ${idx === 0 ? 'items-start' : idx === 2 ? 'items-end' : 'items-center'} gap-1.5`}>
+                        <span
+                          className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold transition-all ${
+                            node.done
+                              ? `${node.active ? node.dotColor : 'bg-emerald-500 ring-emerald-500/20'} text-white ring-4`
+                              : 'bg-surface border-2 border-line-strong text-ink-subtle'
+                          }`}
+                        >
+                          {node.done && (stepIndex > idx || idx === 2) ? <Check className="w-3 h-3" /> : idx + 1}
+                        </span>
+                        <span className={`text-[11px] font-semibold ${node.active ? 'text-ink' : node.done ? 'text-ink-muted' : 'text-ink-subtle'}`}>
+                          {node.label}
+                        </span>
+                      </div>
+                    ))}
                   </div>
+                  <span className="sr-only">Progress: {stepPct}</span>
 
                   {ticket.resolutionNote && (
-                    <div className="mt-2.5 pt-2 border-t border-slate-800/80 text-xs text-emerald-400 flex items-center gap-2">
+                    <div className="pt-2.5 border-t border-line flex flex-wrap items-center gap-2 text-xs text-emerald-700 dark:text-emerald-300">
                       <Check className="w-3.5 h-3.5 shrink-0" />
-                      <span>Resolution: {ticket.resolutionNote}</span>
-                      {ticket.actualCost > 0 && (
-                        <span className="text-slate-400 ml-auto">Cost: ₹{ticket.actualCost}</span>
+                      <span className="flex-1 min-w-0">Resolution: {ticket.resolutionNote}</span>
+                      {Number(ticket.actualCost) > 0 && (
+                        <Badge tone="neutral" className="tabular-nums">
+                          Cost: {formatCurrency(ticket.actualCost)}
+                        </Badge>
                       )}
                     </div>
                   )}
                 </div>
 
-                {/* Tenant Confirm / Reopen Actions */}
-                {isTenant && ticket.status === 'resolved' && (
-                  <div className="pt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-t border-slate-800">
-                    <span className="text-xs text-amber-400">
-                      Has this maintenance issue been completed to your satisfaction?
+                {/* Tenant confirm / reopen */}
+                {isTenant && isResolved && (
+                  <div className="pt-2 border-t border-line flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <span className="text-xs font-medium text-amber-700 dark:text-amber-300">
+                      Has this issue been resolved to your satisfaction?
                     </span>
                     <div className="flex items-center gap-2">
-                      <button
+                      <Button
+                        variant="secondary"
+                        size="xs"
                         onClick={() => handleReopenComplaint(ticket._id)}
-                        className="px-3 py-1.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 text-xs font-semibold flex items-center gap-1.5 border border-amber-500/30 transition-colors"
                       >
                         <RotateCcw className="w-3.5 h-3.5" />
-                        Reopen Ticket
-                      </button>
-                      <button
+                        Reopen
+                      </Button>
+                      <Button
+                        variant="success"
+                        size="xs"
                         onClick={() => handleConfirmResolution(ticket._id)}
-                        className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 transition-colors shadow-sm"
                       >
                         <Check className="w-3.5 h-3.5" />
                         Confirm Fix
-                      </button>
+                      </Button>
                     </div>
                   </div>
                 )}
 
-                {ticket.status === 'closed' && (
-                  <div className="pt-2 text-xs text-emerald-400 flex items-center gap-1.5 border-t border-slate-800">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                {isClosed && (
+                  <div className="pt-2 border-t border-line text-xs text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5">
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                     <span>Resolution confirmed and ticket marked closed.</span>
                   </div>
                 )}
 
-                {/* Actions (Admin & Staff) */}
+                {/* Admin & Staff actions */}
                 {(isAdmin || isStaff) && (
-                  <div className="pt-2 flex items-center justify-between gap-3">
+                  <div className="pt-2 border-t border-line flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2">
-                      {isAdmin && ticket.status !== 'resolved' && ticket.status !== 'closed' && (
-                        <button
+                      {isAdmin && !isResolved && !isClosed && (
+                        <Button
+                          variant="secondary"
+                          size="xs"
                           onClick={() => {
                             setSelectedTicket(ticket);
+                            setModalError('');
                             setIsAssignOpen(true);
                           }}
-                          className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-indigo-300 text-xs font-semibold flex items-center gap-1.5 transition-colors border border-slate-700"
                         >
-                          <UserCheck className="w-3.5 h-3.5 text-indigo-400" />
-                          Assign Staff
-                        </button>
+                          <UserCheck className="w-3.5 h-3.5 text-brand" />
+                          {ticket.assignedStaffId ? 'Reassign Staff' : 'Assign Staff'}
+                        </Button>
                       )}
 
-                      {ticket.status !== 'resolved' && ticket.status !== 'closed' && (
-                        <button
+                      {(ticket.status === 'open' || ticket.status === 'assigned') && (
+                        <Button
+                          variant="secondary"
+                          size="xs"
+                          onClick={() => handleQuickStatus(ticket, 'in-progress')}
+                        >
+                          <Clock className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                          Start Progress
+                        </Button>
+                      )}
+
+                      {!isResolved && !isClosed && (
+                        <Button
+                          variant="success"
+                          size="xs"
                           onClick={() => {
                             setSelectedTicket(ticket);
+                            setModalError('');
                             setIsResolveOpen(true);
                           }}
-                          className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 transition-colors shadow-sm"
                         >
                           <Check className="w-3.5 h-3.5" />
                           Mark Resolved
-                        </button>
-                      )}
-
-                      {ticket.status === 'open' && (
-                        <button
-                          onClick={() => handleQuickStatus(ticket, 'in-progress')}
-                          className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 text-xs font-semibold flex items-center gap-1.5 transition-colors"
-                        >
-                          <Clock className="w-3.5 h-3.5 text-amber-400" />
-                          Start Progress
-                        </button>
+                        </Button>
                       )}
                     </div>
 
                     {isAdmin && (
-                      <button
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
                         onClick={() => setDeleteTargetId(ticket._id)}
-                        className="p-1.5 rounded-lg bg-slate-800 hover:bg-rose-600/20 text-slate-400 hover:text-rose-400 transition-colors"
+                        aria-label={`Delete ticket ${ticket.title}`}
                         title="Delete Ticket"
+                        className="text-ink-subtle hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                        <Trash2 className="w-4 h-4" />
+                      </Button>
                     )}
                   </div>
                 )}
-              </div>
+              </Card>
+              </motion.div>
             );
           })}
+          </AnimatePresence>
+
+          <Pagination
+            currentPage={page}
+            totalItems={filteredComplaints.length}
+            pageSize={PAGE_SIZE}
+            onPageChange={setPage}
+          />
         </div>
       )}
 
-      {/* RAISE COMPLAINT MODAL */}
-      {isRaiseOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 w-full max-w-md rounded-2xl shadow-2xl overflow-hidden">
-            <div className="p-5 border-b border-slate-800 flex items-center justify-between">
-              <h3 className="text-lg font-bold text-slate-100 flex items-center gap-2">
-                <Wrench className="w-5 h-5 text-rose-400" />
-                Raise Maintenance Ticket
-              </h3>
-              <button onClick={() => setIsRaiseOpen(false)} className="p-1.5 rounded-lg text-slate-400 hover:text-slate-200">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
+      {/* Modals */}
+      <RaiseComplaintModal
+        isOpen={isRaiseOpen}
+        onClose={() => setIsRaiseOpen(false)}
+        onSubmit={handleRaiseSubmit}
+        isTenant={isTenant}
+        defaultRoomNumber={user?.roomNumber || ''}
+        submitting={submitting}
+        error={modalError}
+      />
 
-            <form onSubmit={handleRaiseSubmit} className="p-6 space-y-4">
-              {modalError && (
-                <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-xs text-rose-400 flex items-center gap-2">
-                  <AlertCircle className="w-4 h-4 shrink-0" />
-                  <span>{modalError}</span>
-                </div>
-              )}
+      <AssignStaffModal
+        isOpen={isAssignOpen}
+        onClose={() => {
+          setIsAssignOpen(false);
+          setSelectedTicket(null);
+        }}
+        ticket={selectedTicket}
+        staffList={staffList}
+        onSubmit={handleAssignSubmit}
+        submitting={submitting}
+        error={modalError}
+      />
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">Issue Title *</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. AC cooling low / Fan regulator broken"
-                  value={formData.title}
-                  onChange={(e) => setFormData({ ...formData, title: e.target.value })}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-rose-500"
-                />
-              </div>
+      <ResolveTicketModal
+        isOpen={isResolveOpen}
+        onClose={() => {
+          setIsResolveOpen(false);
+          setSelectedTicket(null);
+        }}
+        ticket={selectedTicket}
+        onSubmit={handleResolveSubmit}
+        submitting={submitting}
+        error={modalError}
+      />
 
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">Category *</label>
-                  <select
-                    value={formData.category}
-                    onChange={(e) => setFormData({ ...formData, category: e.target.value })}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-rose-500"
-                  >
-                    <option value="electrical">Electrical</option>
-                    <option value="plumbing">Plumbing</option>
-                    <option value="cleaning">Cleaning</option>
-                    <option value="internet">WiFi / Internet</option>
-                    <option value="security">Security</option>
-                    <option value="carpentry">Carpentry</option>
-                    <option value="appliance">Appliance</option>
-                    <option value="other">General</option>
-                  </select>
-                </div>
-
-                {!isTenant ? (
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1">Priority Level *</label>
-                    <select
-                      value={formData.priority}
-                      onChange={(e) => setFormData({ ...formData, priority: e.target.value })}
-                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-rose-500"
-                    >
-                      <option value="low">Low</option>
-                      <option value="medium">Medium</option>
-                      <option value="high">High</option>
-                      <option value="urgent">Urgent</option>
-                    </select>
-                  </div>
-                ) : (
-                  <div className="flex flex-col justify-end">
-                    <span className="text-[11px] text-slate-400 bg-slate-950/80 p-2.5 rounded-xl border border-slate-800 leading-tight">
-                      🛡️ <strong>Admin-Assessed:</strong> Priority is determined and set by PG Admin upon ticket review.
-                    </span>
-                  </div>
-                )}
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">Room Number *</label>
-                <input
-                  type="text"
-                  required
-                  value={formData.roomNumber}
-                  onChange={(e) => setFormData({ ...formData, roomNumber: e.target.value })}
-                  placeholder="e.g. 102"
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-rose-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">Detailed Description *</label>
-                <textarea
-                  rows={3}
-                  required
-                  placeholder="Please describe the issue in detail..."
-                  value={formData.description}
-                  onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-rose-500"
-                ></textarea>
-              </div>
-
-              <div className="pt-2 flex justify-end gap-3">
-                <button
-                  type="button"
-                  onClick={() => setIsRaiseOpen(false)}
-                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-300"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="px-5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-xs font-bold text-white transition-all disabled:opacity-50"
-                >
-                  {submitting ? 'Submitting...' : 'Submit Ticket'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* ASSIGN STAFF MODAL (Admin) */}
-      {isAssignOpen && selectedTicket && (
-        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 w-full max-w-sm rounded-2xl shadow-2xl p-6 space-y-4">
-            <h3 className="text-base font-bold text-slate-100 flex items-center gap-2">
-              <UserCheck className="w-5 h-5 text-indigo-400" />
-              Assign Maintenance Staff
-            </h3>
-            <p className="text-xs text-slate-400">Assign ticket "{selectedTicket.title}" to a caretaker.</p>
-            <form onSubmit={handleAssignSubmit} className="space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">Select Verified Staff Member *</label>
-                <select
-                  required
-                  value={selectedStaffId}
-                  onChange={(e) => setSelectedStaffId(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-indigo-500"
-                >
-                  {staffList.length > 0 ? (
-                    staffList.map((s) => (
-                      <option key={s._id} value={s._id}>
-                        {s.name} ({s.role.toUpperCase()})
-                      </option>
-                    ))
-                  ) : (
-                    <option value="">No active staff found</option>
-                  )}
-                </select>
-              </div>
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setIsAssignOpen(false)}
-                  className="px-4 py-2 rounded-xl bg-slate-800 text-xs font-semibold text-slate-300"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-bold text-white"
-                >
-                  Assign & Start
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* RESOLVE TICKET MODAL */}
-      {isResolveOpen && selectedTicket && (
-        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 w-full max-w-sm rounded-2xl shadow-2xl p-6 space-y-4">
-            <h3 className="text-base font-bold text-slate-100 flex items-center gap-2">
-              <CheckCircle2 className="w-5 h-5 text-emerald-400" />
-              Complete & Resolve Ticket
-            </h3>
-            <form onSubmit={handleResolveSubmit} className="space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">Resolution Summary Note</label>
-                <textarea
-                  rows={3}
-                  placeholder="e.g. Replaced faulty socket and tested power load."
-                  value={resolutionNote}
-                  onChange={(e) => setResolutionNote(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
-                ></textarea>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">Actual Repair Cost (₹)</label>
-                <input
-                  type="number"
-                  min="0"
-                  value={actualCost}
-                  onChange={(e) => setActualCost(e.target.value)}
-                  placeholder="0"
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
-                />
-              </div>
-
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setIsResolveOpen(false)}
-                  className="px-4 py-2 rounded-xl bg-slate-800 text-xs font-semibold text-slate-300"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white"
-                >
-                  Confirm Resolved
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Reusable Delete Modal */}
       <ConfirmDeleteModal
         isOpen={!!deleteTargetId}
         onCancel={() => setDeleteTargetId(null)}
         onConfirm={handleDeleteConfirm}
+        loading={deleting}
         title="Delete Maintenance Ticket"
-        message="Are you sure you want to permanently delete this maintenance ticket? This action cannot be reversed."
+        message="Are you sure you want to permanently delete this maintenance ticket? This action cannot be undone."
       />
     </div>
   );

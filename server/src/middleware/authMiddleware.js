@@ -1,5 +1,6 @@
 import jwt from 'jsonwebtoken';
 import User from '../models/User.js';
+import PG from '../models/PG.js';
 import { getJwtSecret } from '../config/env.js';
 
 export const protect = async (req, res, next) => {
@@ -26,7 +27,38 @@ export const protect = async (req, res, next) => {
         });
       }
 
+      if (user.passwordChangedAt && decoded.iat && decoded.iat * 1000 < new Date(user.passwordChangedAt).getTime()) {
+        return res.status(401).json({
+          success: false,
+          message: 'Password was recently changed. Please login again.'
+        });
+      }
+
+      if (!user.pgId) {
+        return res.status(401).json({
+          success: false,
+          message: 'Not authorized: Account is not linked to a PG workspace'
+        });
+      }
+
+      if (decoded.pgId && String(decoded.pgId) !== String(user.pgId)) {
+        return res.status(401).json({
+          success: false,
+          message: 'Not authorized: PG workspace session mismatch. Please login again.'
+        });
+      }
+
+      const pg = await PG.findById(user.pgId).select('name code isActive').lean();
+      if (!pg || !pg.isActive) {
+        return res.status(401).json({
+          success: false,
+          message: 'Not authorized: This PG workspace is inactive or no longer exists'
+        });
+      }
+
       req.user = user;
+      req.pgId = pg._id;
+      req.pg = pg;
       return next();
     } catch (error) {
       if (error.name === 'TokenExpiredError') {

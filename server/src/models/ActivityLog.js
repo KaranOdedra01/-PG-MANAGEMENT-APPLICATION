@@ -1,6 +1,12 @@
 import mongoose from 'mongoose';
 
 const activityLogSchema = new mongoose.Schema({
+  pgId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'PG',
+    default: null,
+    index: true
+  },
   actor: {
     userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     name: { type: String, default: 'System', trim: true },
@@ -35,6 +41,7 @@ const activityLogSchema = new mongoose.Schema({
   timestamps: true 
 });
 
+activityLogSchema.index({ pgId: 1, createdAt: -1 });
 activityLogSchema.index({ createdAt: -1 });
 
 export default mongoose.models.ActivityLog || mongoose.model('ActivityLog', activityLogSchema);

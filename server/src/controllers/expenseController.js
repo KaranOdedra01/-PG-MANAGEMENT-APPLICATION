@@ -1,3 +1,5 @@
+import mongoose from 'mongoose';
+import { summary, monthBoundary } from '../utils/billing.js';
 import Expense from '../models/Expense.js';
 import Invoice from '../models/Invoice.js';
 import { logActivity } from '../utils/activityLogger.js';
@@ -13,13 +15,17 @@ export const getExpenses = async (req, res) => {
     const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 20));
     const skip = (page - 1) * limit;
 
-    const query = {};
+    const query = { pgId: req.pgId };
 
     if (category && category !== 'all') {
+      const allowed = ['electricity', 'water', 'salary', 'maintenance', 'internet', 'groceries', 'cleaning', 'repairs', 'other'];
+      if (typeof category !== 'string' || !allowed.includes(category.toLowerCase())) {
+        return res.status(400).json({ success: false, message: 'Invalid expense category filter' });
+      }
       query.category = category.toLowerCase();
     }
 
-    if (search) {
+    if (search && typeof search === 'string') {
       const q = escapeRegex(search);
       query.$or = [
         { description: { $regex: q, $options: 'i' } },
@@ -29,28 +35,23 @@ export const getExpenses = async (req, res) => {
     }
 
     if (month && month !== 'all') {
-      let start, end;
-      if (/^\d{4}-\d{2}$/.test(month)) {
-        const [year, m] = month.split('-').map(Number);
-        start = new Date(year, m - 1, 1, 0, 0, 0);
-        end = new Date(year, m, 0, 23, 59, 59, 999);
-      } else {
-        const date = new Date(month);
-        if (!isNaN(date.getTime())) {
-          start = new Date(date.getFullYear(), date.getMonth(), 1, 0, 0, 0);
-          end = new Date(date.getFullYear(), date.getMonth() + 1, 0, 23, 59, 59, 999);
-        }
+      if (typeof month !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+        return res.status(400).json({ success: false, message: 'Invalid month filter. Use YYYY-MM.' });
       }
-      if (start && end) {
-        query.date = { $gte: start, $lte: end };
-      }
+      const [year, m] = month.split('-').map(Number);
+      const start = monthBoundary(year, m - 1);
+      const end = new Date(monthBoundary(year, m).getTime() - 1);
+      query.date = { $gte: start, $lte: end };
     }
 
-    const total = await Expense.countDocuments(query);
-    const expenses = await Expense.find(query)
-      .sort({ date: -1, createdAt: -1 })
-      .skip(skip)
-      .limit(limit);
+    const [total, expenses] = await Promise.all([
+      Expense.countDocuments(query),
+      Expense.find(query)
+        .sort({ date: -1, createdAt: -1, _id: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean()
+    ]);
 
     return res.json({
       success: true,
@@ -72,15 +73,14 @@ export const getExpenses = async (req, res) => {
 // @access  Private (Admin Only)
 export const getExpenseSummary = async (req, res) => {
   try {
+    const pgObjectId = new mongoose.Types.ObjectId(req.pgId);
     // 1. Revenue Aggregation
-    const [revAgg] = await Invoice.aggregate([
-      { $match: { status: 'paid' } },
-      { $group: { _id: null, totalRevenue: { $sum: '$totalAmount' } } }
-    ]);
-    const totalRevenue = revAgg?.totalRevenue || 0;
+    const [totals] = await Invoice.aggregate([{ $match: { pgId: pgObjectId } }, ...summary]);
+    const totalRevenue = totals?.revenue ?? 0;
 
     // 2. Expense Category Aggregation
     const categoryAgg = await Expense.aggregate([
+      { $match: { pgId: pgObjectId } },
       {
         $group: {
           _id: '$category',
@@ -91,6 +91,7 @@ export const getExpenseSummary = async (req, res) => {
     ]);
 
     let totalExpenses = 0;
+    let expenseCount = 0;
     const categoryTotals = {
       electricity: 0,
       water: 0,
@@ -106,6 +107,7 @@ export const getExpenseSummary = async (req, res) => {
     categoryAgg.forEach(item => {
       const cat = item._id?.toLowerCase() || 'other';
       totalExpenses += item.totalAmount;
+      expenseCount += item.count || 0;
       if (categoryTotals[cat] !== undefined) {
         categoryTotals[cat] += item.totalAmount;
       } else {
@@ -113,9 +115,8 @@ export const getExpenseSummary = async (req, res) => {
       }
     });
 
-    const netProfit = totalRevenue - totalExpenses;
+    const netProfit = Math.round((totalRevenue - totalExpenses) * 100) / 100;
     const profitMargin = totalRevenue > 0 ? Number(((netProfit / totalRevenue) * 100).toFixed(1)) : 0;
-    const expenseCount = await Expense.countDocuments();
 
     return res.json({
       success: true,
@@ -141,6 +142,7 @@ export const createExpense = async (req, res) => {
     const { category, amount, description, date, paymentMode, receiptRef } = req.body;
 
     const expense = await Expense.create({
+      pgId: req.pgId,
       category: category.toLowerCase(),
       amount: Number(amount),
       description: description.trim(),
@@ -180,7 +182,7 @@ export const updateExpense = async (req, res) => {
 
     const { category, amount, description, date, paymentMode, receiptRef } = req.body;
 
-    const expense = await Expense.findById(id);
+    const expense = await Expense.findOne({ _id: id, pgId: req.pgId });
     if (!expense) {
       return res.status(404).json({ success: false, message: 'Expense not found' });
     }
@@ -222,7 +224,7 @@ export const deleteExpense = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Expense not found' });
     }
 
-    const expense = await Expense.findById(id);
+    const expense = await Expense.findOne({ _id: id, pgId: req.pgId });
 
     if (!expense) {
       return res.status(404).json({ success: false, message: 'Expense not found' });

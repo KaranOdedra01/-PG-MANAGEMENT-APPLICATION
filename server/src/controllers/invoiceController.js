@@ -1,9 +1,11 @@
+import { applyPayment, balance, period, receivedPaise } from '../utils/billing.js';
+import { persistPaymentProof } from '../utils/storage.js';
 import Invoice from '../models/Invoice.js';
 import Tenant from '../models/Tenant.js';
 import User from '../models/User.js';
-import Notification from '../models/Notification.js';
+import { saveAndNotify } from '../utils/outbox.js';
 import { logActivity } from '../utils/activityLogger.js';
-import { withTransaction } from '../utils/transaction.js';
+
 import { escapeRegex, isValidObjectId, handleControllerError } from '../utils/sanitize.js';
 
 // @desc    Get Invoices with Pagination, Search & Role Protection
@@ -17,21 +19,7 @@ export const getInvoices = async (req, res) => {
     const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 20));
     const skip = (page - 1) * limit;
 
-    // Auto-flag overdue invoices: any pending invoice past due date becomes overdue
-    if (role !== 'tenant') {
-      await Invoice.updateMany(
-        { status: 'pending', dueDate: { $lt: new Date() } },
-        { $set: { status: 'overdue' } }
-      );
-    } else {
-      // For tenant, only flag their own
-      await Invoice.updateMany(
-        { tenantId: req.user._id, status: 'pending', dueDate: { $lt: new Date() } },
-        { $set: { status: 'overdue' } }
-      );
-    }
-
-    const query = {};
+    const query = { pgId: req.pgId };
 
     // IDOR Protection: Tenants can ONLY see their own invoices
     if (role === 'tenant') {
@@ -39,14 +27,24 @@ export const getInvoices = async (req, res) => {
     }
 
     if (status && status !== 'all') {
-      query.status = status;
+      const allowed = ['pending', 'paid', 'partially_paid', 'overdue', 'cancelled', 'payment_under_review'];
+      if (typeof status !== 'string' || !allowed.includes(status)) {
+        return res.status(400).json({ success: false, message: 'Invalid invoice status filter' });
+      }
+      if (status === 'overdue') {
+        query.status = { $in: ['pending', 'overdue'] };
+        query.dueDate = { $lt: new Date() };
+      } else {
+        query.status = status;
+        if (status === 'pending') query.dueDate = { $gte: new Date() };
+      }
     }
 
-    if (month && month !== 'all') {
+    if (month && month !== 'all' && typeof month === 'string') {
       query.month = { $regex: escapeRegex(month), $options: 'i' };
     }
 
-    if (search) {
+    if (search && typeof search === 'string') {
       const q = escapeRegex(search);
       query.$or = [
         { tenantName: { $regex: q, $options: 'i' } },
@@ -55,12 +53,15 @@ export const getInvoices = async (req, res) => {
       ];
     }
 
-    const total = await Invoice.countDocuments(query);
-    const invoices = await Invoice.find(query)
-      .populate('paymentProof.reviewedBy', 'name email role')
-      .sort({ dueDate: -1, createdAt: -1 })
-      .skip(skip)
-      .limit(limit);
+    const [total, invoices] = await Promise.all([
+      Invoice.countDocuments(query),
+      Invoice.find(query)
+        .select('-paymentProof.screenshotUrl')
+        .populate('paymentProof.reviewedBy', 'name email role')
+        .sort({ dueDate: -1, createdAt: -1, _id: -1 })
+        .skip(skip)
+        .limit(limit)
+    ]);
 
     return res.json({
       success: true,
@@ -88,7 +89,7 @@ export const getInvoiceById = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Invoice not found' });
     }
 
-    const invoice = await Invoice.findById(id).populate('paymentProof.reviewedBy', 'name email role');
+    const invoice = await Invoice.findOne({ _id: id, pgId: req.pgId }).populate('paymentProof.reviewedBy', 'name email role');
 
     if (!invoice) {
       return res.status(404).json({ success: false, message: 'Invoice not found' });
@@ -137,12 +138,12 @@ export const createInvoice = async (req, res) => {
     let tRecord = null;
 
     if (isValidObjectId(tenantId)) {
-      tenantUser = await User.findById(tenantId);
+      tenantUser = await User.findOne({ _id: tenantId, pgId: req.pgId });
       if (!tenantUser) {
-        tRecord = await Tenant.findById(tenantId);
+        tRecord = await Tenant.findOne({ _id: tenantId, pgId: req.pgId });
       }
       if (!tenantUser && !tRecord) {
-        tRecord = await Tenant.findOne({ userId: tenantId });
+        tRecord = await Tenant.findOne({ userId: tenantId, pgId: req.pgId });
       }
     }
 
@@ -165,7 +166,7 @@ export const createInvoice = async (req, res) => {
     }
 
     if (!roomNumber && targetUserId) {
-      const activeTenant = await Tenant.findOne({ userId: targetUserId, status: 'active' });
+      const activeTenant = await Tenant.findOne({ pgId: req.pgId, userId: targetUserId, isActive: true, status: { $in: ['active', 'notice-period'] } });
       if (activeTenant) {
         roomNumber = activeTenant.roomNumber;
       }
@@ -175,20 +176,33 @@ export const createInvoice = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Cannot create invoice: Tenant has no assigned room' });
     }
 
-    const calculatedTotal = Math.max(0, 
-      Number(baseRent) + 
-      Number(electricityCharge) + 
-      Number(maintenanceFee) + 
-      Number(messFee) + 
-      Number(lateFee) - 
-      Number(discount)
-    );
+    const parsedDueDate = dueDate ? new Date(dueDate) : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+    if (Number.isNaN(parsedDueDate.getTime())) {
+      return res.status(400).json({ success: false, message: 'Invalid due date' });
+    }
 
-    const invoice = await Invoice.create({
+    const calculatedTotal = Math.round(Math.max(0,
+      Number(baseRent) +
+      Number(electricityCharge) +
+      Number(maintenanceFee) +
+      Number(messFee) +
+      Number(lateFee) -
+      Number(discount)
+    ) * 100) / 100;
+
+    if (!period(month)) return res.status(400).json({success:false,message:'Use a month and year.'});
+    const billingPeriod = period(month);
+    const legacy = await Invoice.find({ pgId: req.pgId, tenantId:targetUserId,period:{$exists:false},status:{$ne:'cancelled'}}).select('month');
+    if (legacy.some(item => period(item.month) === billingPeriod))
+      return res.status(409).json({success:false,message:'An invoice already exists for this period.'});
+    const invoice = new Invoice({
+      pgId: req.pgId,
+      period: billingPeriod,
+      year: Number(billingPeriod.slice(0, 4)),
       tenantId: targetUserId,
       tenantName,
       roomNumber,
-      month: month.trim(),
+      month: month === 'Current Month' ? billingPeriod : month.trim(),
       baseRent: Number(baseRent),
       electricityCharge: Number(electricityCharge),
       maintenanceFee: Number(maintenanceFee),
@@ -196,19 +210,19 @@ export const createInvoice = async (req, res) => {
       lateFee: Number(lateFee),
       discount: Number(discount),
       totalAmount: calculatedTotal,
-      status: 'pending',
-      dueDate: dueDate ? new Date(dueDate) : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
-      paidDate: null,
+      status: calculatedTotal === 0 ? 'paid' : 'pending',
+      dueDate: parsedDueDate,
+      paidDate: calculatedTotal === 0 ? new Date() : null,
       paymentMode: 'Pending'
     });
 
-    await Notification.create({
+    await saveAndNotify(invoice, [{
       recipient: targetUserId,
       type: 'invoice',
       title: `New Rent Invoice: ${month}`,
-      message: `Rent invoice #${invoice.invoiceNumber || invoice._id} for ${month} of ₹${calculatedTotal.toLocaleString()} has been generated. Due date: ${new Date(invoice.dueDate).toLocaleDateString()}.`,
+      message: `Rent invoice #${invoice.invoiceNumber || invoice._id} for ${month} of ₹${calculatedTotal.toLocaleString('en-IN')} has been generated. Due date: ${parsedDueDate.toLocaleDateString('en-IN')}.`,
       link: '/invoices'
-    });
+    }]);
 
     await logActivity({
       user: req.user,
@@ -241,30 +255,34 @@ export const generateMonthlyInvoices = async (req, res) => {
       dueDate 
     } = req.body;
 
-    const activeTenants = await Tenant.find({ status: 'active', isActive: true });
+    if (!period(month)) return res.status(400).json({success:false,message:'Use a month and year.'});
+    const activeTenants = await Tenant.find({ pgId: req.pgId, status: { $in: ['active','notice-period'] }, isActive: true });
     if (activeTenants.length === 0) {
       return res.status(400).json({ success: false, message: 'No active tenants found to bill' });
     }
 
+    const billingPeriod = period(month);
+    const existing = await Invoice.find({
+      pgId: req.pgId,
+      status:{$ne:'cancelled'},
+      $or:[{period:billingPeriod},{period:{$exists:false}}]
+    }).select('tenantId month period').lean();
+    const billed = new Set(existing.filter(row => (row.period || period(row.month)) === billingPeriod)
+      .map(row => String(row.tenantId)));
     const generated = [];
-    const defaultDueDate = dueDate ? new Date(dueDate) : new Date(Date.now() + 10 * 24 * 60 * 60 * 1000);
-
+    const defaultDueDate = dueDate ? new Date(dueDate) : new Date(Date.now() + 10 * 86400000);
     for (const tenant of activeTenants) {
-      // Check if invoice already exists for this tenant & month
-      const exists = await Invoice.findOne({
-        tenantId: tenant.userId,
-        month: { $regex: new RegExp(`^${month.trim()}$`, 'i') }
-      });
-
-      if (!exists) {
-        const baseRent = Number(tenant.monthlyRent) || 7500;
+      if (!billed.has(String(tenant.userId))) {
+        const baseRent = Number(tenant.monthlyRent ?? 7500);
         const totalAmount = Math.max(0, baseRent + Number(electricityCharge) + Number(maintenanceFee) + Number(messFee));
 
-        const inv = await Invoice.create({
+        const inv = new Invoice({
+          pgId: req.pgId,
+          period: period(month),
           tenantId: tenant.userId,
           tenantName: tenant.name,
           roomNumber: tenant.roomNumber,
-          month: month.trim(),
+          month: month === 'Current Month' ? period(month) : month.trim(),
           baseRent,
           electricityCharge: Number(electricityCharge),
           maintenanceFee: Number(maintenanceFee),
@@ -275,14 +293,19 @@ export const generateMonthlyInvoices = async (req, res) => {
           paidDate: null,
           paymentMode: 'Pending'
         });
-
-        await Notification.create({
+        try {
+          await saveAndNotify(inv, [{
           recipient: tenant.userId,
           type: 'invoice',
           title: `Monthly Invoice: ${month}`,
           message: `Rent invoice of ₹${totalAmount.toLocaleString()} generated for ${month}. Due on ${defaultDueDate.toLocaleDateString()}.`,
           link: '/invoices'
-        });
+          }]);
+        } catch (error) {
+          if ((error.code === 11000 || error.code === 112) &&
+              await Invoice.exists({tenantId:tenant.userId, period:period(month), status:{$ne:'cancelled'}})) continue;
+          throw error;
+        }
 
         generated.push(inv);
       }
@@ -313,11 +336,11 @@ export const recordPayment = async (req, res) => {
     const { id } = req.params;
     const { paymentMode = 'UPI', transactionId = '', amountPaid } = req.body;
 
-    // Strict Authorization: Tenants cannot record payment
-    if (req.user.role === 'tenant') {
+    // Strict Authorization: Only admin can record manual payments
+    if (req.user.role !== 'admin') {
       return res.status(403).json({
         success: false,
-        message: 'Access denied: Only admin and staff can record invoice payments'
+        message: 'Access denied: Only admin can record invoice payments'
       });
     }
 
@@ -325,50 +348,42 @@ export const recordPayment = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Invoice not found' });
     }
 
-    const invoice = await Invoice.findById(id);
+    const invoice = await Invoice.findOne({ _id: id, pgId: req.pgId });
     if (!invoice) {
       return res.status(404).json({ success: false, message: 'Invoice not found' });
     }
 
+    if (invoice.status === 'cancelled') return res.status(400).json({success:false,message:'This invoice is void.'});
     if (invoice.status === 'paid') {
       return res.status(400).json({ success: false, message: 'This invoice has already been fully paid' });
     }
 
-    // Payment status calculation
-    const paidAmount = amountPaid !== undefined ? Number(amountPaid) : invoice.totalAmount;
-    if (paidAmount < 0) {
-      return res.status(400).json({ success: false, message: 'Payment amount cannot be negative' });
+    if (invoice.status === 'payment_under_review')
+      return res.status(409).json({ success: false, message: 'Review the pending proof first.' });
+    const trimmedTxn = transactionId.trim();
+    if (trimmedTxn && paymentMode !== 'Cash') {
+      const reused = await Invoice.exists({
+        pgId: req.pgId,
+        _id: { $ne: invoice._id },
+        status: { $ne: 'cancelled' },
+        'payments.reference': trimmedTxn
+      });
+      if (reused) {
+        return res.status(409).json({ success: false, message: 'This transaction reference has already been used on another invoice.' });
+      }
     }
-
-    if (paidAmount >= invoice.totalAmount) {
-      invoice.status = 'paid';
-    } else {
-      invoice.status = 'partially_paid';
-    }
-
-    invoice.paidDate = new Date();
+    const paidAmount = amountPaid ?? balance(invoice);
+    const issue = applyPayment(invoice, paidAmount, req.user._id, trimmedTxn, paymentMode, req.body.requestId);
+    if (issue) return res.status(400).json({ success: false, message: issue });
     invoice.paymentMode = paymentMode;
-    invoice.transactionId = transactionId || (`${paymentMode === 'Cash' ? 'CASH' : 'TXN'}-${Date.now()}`);
-    invoice.paymentProof = {
-      screenshotUrl: invoice.paymentProof?.screenshotUrl || '',
-      transactionId: invoice.transactionId,
-      paymentMode,
-      amountPaid: paidAmount,
-      submittedAt: invoice.paymentProof?.submittedAt || new Date(),
-      status: paymentMode === 'Cash' ? 'none' : 'approved',
-      rejectionReason: '',
-      reviewedBy: req.user._id,
-      reviewedAt: new Date()
-    };
-    await invoice.save();
-
-    await Notification.create({
+    invoice.transactionId = trimmedTxn || (`${paymentMode === 'Cash' ? 'CASH' : 'TXN'}-${Date.now()}`);
+    await saveAndNotify(invoice, [{
       recipient: invoice.tenantId,
       type: 'payment',
       title: 'Payment Recorded!',
-      message: `Your payment of ₹${paidAmount.toLocaleString()} for ${invoice.month} was recorded via ${paymentMode}. Status: ${invoice.status.toUpperCase()}.`,
+      message: `Your payment of ₹${paidAmount.toLocaleString('en-IN')} for ${invoice.month} was recorded via ${paymentMode}. Status: ${invoice.status.toUpperCase()}.`,
       link: '/invoices'
-    });
+    }]);
 
     await logActivity({
       user: req.user,
@@ -406,7 +421,7 @@ export const submitPaymentProof = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Invoice not found' });
     }
 
-    const invoice = await Invoice.findById(id);
+    const invoice = await Invoice.findOne({ _id: id, pgId: req.pgId });
     if (!invoice) {
       return res.status(404).json({ success: false, message: 'Invoice not found' });
     }
@@ -419,6 +434,7 @@ export const submitPaymentProof = async (req, res) => {
       });
     }
 
+    if (invoice.status === 'cancelled') return res.status(400).json({success:false,message:'This invoice is void.'});
     if (invoice.status === 'paid') {
       return res.status(400).json({ success: false, message: 'This invoice has already been fully paid and settled' });
     }
@@ -444,13 +460,37 @@ export const submitPaymentProof = async (req, res) => {
       });
     }
 
-    const effectiveAmount = amountPaid !== undefined ? Number(amountPaid) : invoice.totalAmount;
+    const trimmedTxn = transactionId.trim();
+    const reused = await Invoice.exists({
+      pgId: req.pgId,
+      _id: { $ne: invoice._id },
+      status: { $ne: 'cancelled' },
+      $or: [
+        { 'payments.reference': trimmedTxn },
+        { 'paymentProof.status': 'pending', 'paymentProof.transactionId': trimmedTxn }
+      ]
+    });
+    if (reused) {
+      return res.status(409).json({
+        success: false,
+        message: 'This transaction reference has already been submitted or recorded on another invoice.'
+      });
+    }
+
+    const effectiveAmount = amountPaid ?? balance(invoice);
+    if (invoice.status === 'payment_under_review' || (invoice.status === 'partially_paid' && !receivedPaise(invoice)) ||
+        Math.round(effectiveAmount * 100) <= 0 || Math.round(effectiveAmount * 100) !== Math.round(balance(invoice) * 100))
+      return res.status(400).json({ success: false, message: 'Submit one proof for the full outstanding balance.' });
+
+    const safeScreenshotUrl = persistPaymentProof(screenshotUrl);
 
     invoice.paymentProof = {
-      screenshotUrl,
-      transactionId: transactionId.trim(),
+      screenshotUrl: safeScreenshotUrl,
+      transactionId: trimmedTxn,
       paymentMode,
       amountPaid: effectiveAmount,
+      notes: notes ? notes.trim() : '',
+      submittedBy: req.user._id,
       submittedAt: new Date(),
       status: 'pending',
       rejectionReason: '',
@@ -459,27 +499,18 @@ export const submitPaymentProof = async (req, res) => {
     };
 
     invoice.status = 'payment_under_review';
-    invoice.paymentMode = paymentMode;
-    invoice.transactionId = transactionId.trim();
-    if (notes) {
-      invoice.notes = notes.trim();
-    }
 
-    await invoice.save();
-
-    // Notify admins and staff of new proof needing review
-    const adminsAndStaff = await User.find({ role: { $in: ['admin', 'staff'] }, isActive: true }).select('_id');
-    const notifs = adminsAndStaff.map((u) => ({
+    // Notify admins of THIS PG only of new proof needing review
+    const admins = await User.find({ pgId: req.pgId, role: 'admin', isActive: true }).select('_id').lean();
+    const notifs = admins.map((u) => ({
       recipient: u._id,
       type: 'invoice',
       title: `Payment Proof Submitted (${invoice.month})`,
-      message: `${invoice.tenantName} submitted ${paymentMode} proof (Txn: ${transactionId.trim()}) for ${invoice.month} (₹${effectiveAmount.toLocaleString()}). Please review and approve.`,
+      message: `${invoice.tenantName} submitted ${paymentMode} proof (Txn: ${trimmedTxn}) for ${invoice.month} (₹${effectiveAmount.toLocaleString('en-IN')}). Please review and approve.`,
       link: '/invoices'
     }));
 
-    if (notifs.length > 0) {
-      await Notification.insertMany(notifs);
-    }
+    await saveAndNotify(invoice, notifs);
 
     await logActivity({
       user: req.user,
@@ -507,10 +538,10 @@ export const reviewPaymentProof = async (req, res) => {
     const { id } = req.params;
     const { action, rejectionReason = '' } = req.body;
 
-    if (req.user.role === 'tenant') {
+    if (req.user.role !== 'admin') {
       return res.status(403).json({
         success: false,
-        message: 'Access denied: Only admin and staff can review payment proofs'
+        message: 'Access denied: Only admin can review payment proofs'
       });
     }
 
@@ -518,7 +549,7 @@ export const reviewPaymentProof = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Invoice not found' });
     }
 
-    const invoice = await Invoice.findById(id);
+    const invoice = await Invoice.findOne({ _id: id, pgId: req.pgId });
     if (!invoice) {
       return res.status(404).json({ success: false, message: 'Invoice not found' });
     }
@@ -530,29 +561,51 @@ export const reviewPaymentProof = async (req, res) => {
       });
     }
 
+    if (invoice.paymentProof.submittedBy && String(invoice.paymentProof.submittedBy) === String(req.user._id)) {
+      return res.status(403).json({
+        success: false,
+        message: 'You cannot approve or reject a payment proof you submitted yourself.'
+      });
+    }
+
+    if (req.body.proofVersion !== undefined && req.body.proofVersion !== invoice.__v)
+      return res.status(409).json({success:false,message:'The proof changed. Refresh before reviewing.'});
     if (action === 'approve') {
-      invoice.status = 'paid';
-      invoice.paidDate = new Date();
+      const proof = invoice.paymentProof;
+      if (invoice.status !== 'payment_under_review' || Math.round(proof.amountPaid * 100) !== Math.round(balance(invoice) * 100))
+        return res.status(400).json({ success: false, message: 'Proof amount must match the outstanding balance.' });
+      const reused = proof.transactionId && await Invoice.exists({
+        pgId: req.pgId,
+        _id: { $ne: invoice._id },
+        status: { $ne: 'cancelled' },
+        'payments.reference': proof.transactionId
+      });
+      if (reused) {
+        return res.status(409).json({ success: false, message: 'This transaction reference has already been used on another invoice.' });
+      }
+      const issue = applyPayment(invoice, proof.amountPaid, req.user._id, proof.transactionId, proof.paymentMode);
+      if (issue) return res.status(400).json({ success: false, message: issue });
+      invoice.paymentMode = proof.paymentMode;
+      invoice.transactionId = proof.transactionId;
+      if (proof.notes) invoice.notes = proof.notes;
       invoice.paymentProof.status = 'approved';
       invoice.paymentProof.reviewedBy = req.user._id;
       invoice.paymentProof.reviewedAt = new Date();
       invoice.paymentProof.rejectionReason = '';
-      await invoice.save();
-
-      await Notification.create({
+      await saveAndNotify(invoice, [{
         recipient: invoice.tenantId,
         type: 'payment',
         title: 'Payment Approved & Receipt Generated!',
-        message: `Your ${invoice.paymentMode} payment of ₹${invoice.totalAmount.toLocaleString()} for ${invoice.month} has been verified and approved by ${req.user.name}. Your official tax receipt is now available!`,
+        message: `Your ${proof.paymentMode} payment of ₹${proof.amountPaid.toLocaleString('en-IN')} for ${invoice.month} has been verified and approved by ${req.user.name}. Your official receipt is now available!`,
         link: '/invoices'
-      });
+      }]);
 
       await logActivity({
         user: req.user,
         action: 'APPROVE_PAYMENT_PROOF',
         entity: 'Invoice',
         entityId: invoice._id,
-        description: `Approved payment proof for ${invoice.tenantName} (${invoice.month}, ₹${invoice.totalAmount})`
+        description: `Approved payment proof for ${invoice.tenantName} (${invoice.month}, ₹${proof.amountPaid})`
       });
 
       return res.json({
@@ -562,20 +615,18 @@ export const reviewPaymentProof = async (req, res) => {
       });
     } else if (action === 'reject') {
       // Revert status back to overdue if due date has passed, or pending
-      invoice.status = invoice.dueDate && new Date(invoice.dueDate) < new Date() ? 'overdue' : 'pending';
+      invoice.status = receivedPaise(invoice) ? 'partially_paid' : invoice.dueDate && new Date(invoice.dueDate) < new Date() ? 'overdue' : 'pending';
       invoice.paymentProof.status = 'rejected';
       invoice.paymentProof.rejectionReason = rejectionReason.trim() || 'Payment details or screenshot could not be verified.';
       invoice.paymentProof.reviewedBy = req.user._id;
       invoice.paymentProof.reviewedAt = new Date();
-      await invoice.save();
-
-      await Notification.create({
+      await saveAndNotify(invoice, [{
         recipient: invoice.tenantId,
         type: 'payment',
         title: 'Payment Proof Rejected',
         message: `Your payment proof for ${invoice.month} was rejected by admin: "${invoice.paymentProof.rejectionReason}". Please review and re-submit valid proof.`,
         link: '/invoices'
-      });
+      }]);
 
       await logActivity({
         user: req.user,
@@ -611,25 +662,30 @@ export const deleteInvoice = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Invoice not found' });
     }
 
-    const invoice = await Invoice.findById(id);
+    const invoice = await Invoice.findOne({ _id: id, pgId: req.pgId });
 
     if (!invoice) {
       return res.status(404).json({ success: false, message: 'Invoice not found' });
     }
 
-    await invoice.deleteOne();
+    if (!['pending','overdue'].includes(invoice.status) || receivedPaise(invoice) || invoice.payments?.length)
+      return res.status(409).json({ success: false, message: 'Only unpaid invoices without pending proofs can be voided.' });
+    invoice.status = 'cancelled';
+    invoice.voidedAt = new Date();
+    invoice.voidedBy = req.user._id;
+    await invoice.save();
 
     await logActivity({
       user: req.user,
-      action: 'DELETE_INVOICE',
+      action: 'VOID_INVOICE',
       entity: 'Invoice',
       entityId: id,
-      description: `Deleted invoice ${invoice.invoiceNumber || id} for ${invoice.tenantName}`
+      description: `Voided invoice ${invoice.invoiceNumber || id} for ${invoice.tenantName}`
     });
 
     return res.json({
       success: true,
-      message: 'Invoice deleted successfully'
+      message: 'Invoice voided successfully'
     });
   } catch (error) {
     return handleControllerError(res, error, 'Failed to delete invoice');

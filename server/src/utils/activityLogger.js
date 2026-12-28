@@ -10,9 +10,10 @@ import ActivityLog from '../models/ActivityLog.js';
  * @param {string} params.description Human-readable description
  * @param {Object} [params.metadata] Extra contextual details
  */
-export const logActivity = async ({ user, action, entity, entityId = '', description, metadata = {} }) => {
+export const logActivity = async ({ user, pgId, action, entity, entityId = '', description, metadata = {} }) => {
   try {
     await ActivityLog.create({
+      pgId: pgId || user?.pgId || null,
       actor: {
         userId: user?._id || null,
         name: user?.name || 'System',

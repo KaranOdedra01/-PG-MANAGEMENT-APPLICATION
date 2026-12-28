@@ -1,51 +1,100 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
 import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
 import api from '../api/axios';
 import { ConfirmDeleteModal } from '../components/ConfirmDeleteModal';
-import { 
-  Megaphone, 
-  Pin, 
-  Plus, 
-  Search, 
-  Filter, 
-  Calendar, 
-  Users, 
-  Wrench, 
-  ShieldAlert, 
-  Sparkles, 
-  CheckCircle2, 
-  Check, 
-  Edit3, 
-  Trash2, 
-  AlertCircle, 
-  RefreshCw, 
-  X, 
-  Flame, 
-  Bell, 
-  Eye 
+import { Pagination } from '../components/Pagination';
+import {
+  PageHeader,
+  Card,
+  Button,
+  Badge,
+  StatusBadge,
+  Modal,
+  FormField,
+  Input,
+  Select,
+  Textarea,
+  CardGridSkeleton,
+  EmptyState,
+  ErrorState,
+  EASE_OUT,
+} from '../components/ui';
+import { formatDate } from '../config/brand';
+import {
+  Megaphone,
+  Pin,
+  Plus,
+  Search,
+  Wrench,
+  ShieldAlert,
+  Sparkles,
+  Check,
+  Edit3,
+  Trash2,
+  AlertCircle,
+  RefreshCw,
+  Flame,
+  Bell,
+  Eye,
+  Users,
 } from 'lucide-react';
 
 const NOTICE_CATEGORIES = {
-  maintenance: { label: 'Maintenance', icon: Wrench, color: 'bg-amber-500/10 text-amber-400 border-amber-500/20' },
-  rules: { label: 'Rules & Timings', icon: ShieldAlert, color: 'bg-rose-500/10 text-rose-400 border-rose-500/20' },
-  events: { label: 'Events & Mess', icon: Sparkles, color: 'bg-violet-500/10 text-violet-400 border-violet-500/20' },
-  emergency: { label: 'Emergency', icon: Flame, color: 'bg-rose-600/10 text-rose-500 border-rose-500/20' },
-  general: { label: 'General', icon: Megaphone, color: 'bg-indigo-500/10 text-indigo-400 border-indigo-500/20' }
+  maintenance: {
+    label: 'Maintenance',
+    icon: Wrench,
+    tone: 'warning',
+  },
+  rules: {
+    label: 'Rules & Timings',
+    icon: ShieldAlert,
+    tone: 'danger',
+  },
+  events: {
+    label: 'Events & Mess',
+    icon: Sparkles,
+    tone: 'brand',
+  },
+  emergency: {
+    label: 'Emergency',
+    icon: Flame,
+    tone: 'danger',
+  },
+  general: {
+    label: 'General',
+    icon: Megaphone,
+    tone: 'info',
+  },
 };
+
+const ROLE_LABELS = {
+  all: 'Everyone',
+  tenant: 'Tenants',
+  staff: 'Staff',
+  admin: 'Admin',
+};
+
+const PAGE_SIZE = 12;
 
 export const Notices = () => {
   const { user } = useAuth();
+  const toast = useToast();
   const isAdmin = user?.role === 'admin';
-  const userId = user?._id ? user._id.toString() : '';
+  const userId = user?._id ? String(user._id) : '';
 
   const [notices, setNotices] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [priorityFilter, setPriorityFilter] = useState('all');
+  const [page, setPage] = useState(1);
 
   // Modals
   const [deleteTargetId, setDeleteTargetId] = useState(null);
+  const [deleting, setDeleting] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingNotice, setEditingNotice] = useState(null);
   const [formData, setFormData] = useState({
@@ -54,38 +103,72 @@ export const Notices = () => {
     category: 'general',
     priority: 'medium',
     isPinned: false,
-    targetRoles: ['all']
+    targetRoles: ['all'],
   });
   const [submitting, setSubmitting] = useState(false);
   const [modalError, setModalError] = useState('');
 
-  const fetchNotices = async () => {
+  const fetchNotices = useCallback(async () => {
     try {
       setLoading(true);
+      setError('');
       const res = await api.get('/notices');
-      if (res.data?.success) setNotices(res.data.data);
+      if (res.data?.success) {
+        setNotices(res.data.data || []);
+      }
     } catch (err) {
-      console.error('Failed to load notices:', err);
+      setError(err.response?.data?.message || 'Failed to load announcements.');
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     fetchNotices();
-  }, [user]);
+  }, [fetchNotices]);
 
-  const filteredNotices = notices.filter((n) => {
-    const q = search.toLowerCase();
-    const matchesSearch = 
-      n.title.toLowerCase().includes(q) || 
-      n.content.toLowerCase().includes(q);
-    const matchesCategory = categoryFilter === 'all' || n.category.toLowerCase() === categoryFilter.toLowerCase();
-    const matchesPriority = priorityFilter === 'all' || n.priority.toLowerCase() === priorityFilter.toLowerCase();
-    return matchesSearch && matchesCategory && matchesPriority;
-  });
+  useEffect(() => {
+    setPage(1);
+  }, [search, categoryFilter, priorityFilter]);
 
-  const pinnedNotice = notices.find(n => n.isPinned || n.priority === 'urgent');
+  const filteredNotices = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return notices.filter((n) => {
+      const matchesSearch =
+        !q ||
+        (n.title || '').toLowerCase().includes(q) ||
+        (n.content || '').toLowerCase().includes(q);
+      const matchesCategory =
+        categoryFilter === 'all' || String(n.category || '').toLowerCase() === categoryFilter;
+      const matchesPriority =
+        priorityFilter === 'all' || String(n.priority || '').toLowerCase() === priorityFilter;
+      return matchesSearch && matchesCategory && matchesPriority;
+    });
+  }, [notices, search, categoryFilter, priorityFilter]);
+
+  const pinnedBannerNotices = useMemo(
+    () => filteredNotices.filter((n) => n.isPinned || n.priority === 'urgent'),
+    [filteredNotices]
+  );
+
+  const regularNotices = useMemo(() => {
+    const pinnedIds = new Set(pinnedBannerNotices.map((n) => n._id));
+    return filteredNotices.filter((n) => !pinnedIds.has(n._id));
+  }, [filteredNotices, pinnedBannerNotices]);
+
+  const pagedNotices = useMemo(() => {
+    const start = (page - 1) * PAGE_SIZE;
+    return regularNotices.slice(start, start + PAGE_SIZE);
+  }, [regularNotices, page]);
+
+  const hasFilters = search.trim() !== '' || categoryFilter !== 'all' || priorityFilter !== 'all';
+
+  const resetFilters = () => {
+    setSearch('');
+    setCategoryFilter('all');
+    setPriorityFilter('all');
+  };
+
   const openAddModal = () => {
     setEditingNotice(null);
     setFormData({
@@ -94,7 +177,7 @@ export const Notices = () => {
       category: 'general',
       priority: 'medium',
       isPinned: false,
-      targetRoles: ['all']
+      targetRoles: ['all'],
     });
     setModalError('');
     setIsModalOpen(true);
@@ -103,15 +186,34 @@ export const Notices = () => {
   const openEditModal = (notice) => {
     setEditingNotice(notice);
     setFormData({
-      title: notice.title,
-      content: notice.content,
-      category: notice.category,
-      priority: notice.priority,
+      title: notice.title || '',
+      content: notice.content || '',
+      category: notice.category || 'general',
+      priority: notice.priority || 'medium',
       isPinned: Boolean(notice.isPinned),
-      targetRoles: notice.targetRoles || ['all']
+      targetRoles:
+        Array.isArray(notice.targetRoles) && notice.targetRoles.length > 0
+          ? notice.targetRoles
+          : ['all'],
     });
     setModalError('');
     setIsModalOpen(true);
+  };
+
+  const handleToggleRole = (roleId, checked) => {
+    setFormData((prev) => {
+      let next;
+      if (roleId === 'all') {
+        next = checked ? ['all'] : ['tenant'];
+      } else {
+        const withoutAll = prev.targetRoles.filter((r) => r !== 'all');
+        next = checked
+          ? [...withoutAll, roleId]
+          : withoutAll.filter((r) => r !== roleId);
+        if (next.length === 0) next = ['all'];
+      }
+      return { ...prev, targetRoles: Array.from(new Set(next)) };
+    });
   };
 
   const handleSubmit = async (e) => {
@@ -119,10 +221,18 @@ export const Notices = () => {
     setModalError('');
     setSubmitting(true);
     try {
+      const payload = {
+        ...formData,
+        title: formData.title.trim(),
+        content: formData.content.trim(),
+        targetRoles: formData.targetRoles.length > 0 ? formData.targetRoles : ['all'],
+      };
       if (editingNotice) {
-        await api.put('/notices/' + editingNotice._id, formData);
+        await api.put(`/notices/${editingNotice._id}`, payload);
+        toast.success('Announcement updated');
       } else {
-        await api.post('/notices', formData);
+        await api.post('/notices', payload);
+        toast.success('Announcement broadcasted');
       }
       setIsModalOpen(false);
       fetchNotices();
@@ -135,380 +245,510 @@ export const Notices = () => {
 
   const handleAcknowledge = async (noticeId) => {
     try {
-      await api.patch('/notices/' + noticeId + '/acknowledge');
+      await api.patch(`/notices/${noticeId}/acknowledge`);
+      toast.success('Notice acknowledged');
       fetchNotices();
     } catch (err) {
-      alert('Failed to acknowledge notice');
+      toast.error(err.response?.data?.message || 'Failed to acknowledge notice');
     }
   };
 
   const handleDeleteConfirm = async () => {
     if (!deleteTargetId) return;
+    setDeleting(true);
     try {
-      await api.delete('/notices/' + deleteTargetId);
+      await api.delete(`/notices/${deleteTargetId}`);
       setDeleteTargetId(null);
+      toast.success('Announcement deleted');
       fetchNotices();
     } catch (err) {
-      alert('Failed to delete notice');
+      toast.error(err.response?.data?.message || 'Failed to delete notice');
+    } finally {
+      setDeleting(false);
     }
   };
+
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 mb-1">
-            <span className="text-xs font-semibold uppercase tracking-wider text-violet-400 bg-violet-500/10 px-2.5 py-0.5 rounded-full border border-violet-500/20">
-              Module 8 • Notice Board & Announcements
-            </span>
-          </div>
-          <h2 className="text-2xl md:text-3xl font-extrabold text-slate-100 tracking-tight flex items-center gap-2.5">
-            <Megaphone className="w-7 h-7 text-violet-400" />
-            Hostel Notice Board
-          </h2>
-          <p className="text-sm text-slate-400 mt-1">
-            Official announcements, maintenance schedules, gate timing policies, and mess event updates.
-          </p>
-        </div>
+    <div className="space-y-6 sd-fade-in">
+      <PageHeader
+        badge="Communications"
+        title="Notice Board"
+        subtitle="Official announcements, maintenance schedules, gate policies, and community updates."
+        actions={
+          <>
+            <Button
+              variant="secondary"
+              size="icon"
+              onClick={fetchNotices}
+              disabled={loading}
+              aria-label="Refresh notices"
+              title="Refresh notices"
+            >
+              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin text-brand' : ''}`} />
+            </Button>
+            {isAdmin && (
+              <Button onClick={openAddModal}>
+                <Plus className="w-4 h-4" />
+                Broadcast Notice
+              </Button>
+            )}
+          </>
+        }
+      />
 
-        {isAdmin && (
-          <button
-            onClick={openAddModal}
-            className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 hover:to-indigo-500 text-white text-xs font-bold flex items-center gap-1.5 shadow-lg shadow-violet-600/25 transition-all shrink-0"
-          >
-            <Plus className="w-4 h-4" />
-            Broadcast Notice
-          </button>
-        )}
-      </div>
-
-      {/* Featured / Pinned Alert Banner */}
-      {pinnedNotice && (
-        <div className="p-5 rounded-2xl bg-gradient-to-r from-amber-950/50 via-slate-900 to-slate-900 border border-amber-500/30 shadow-lg flex items-start gap-4">
-          <div className="p-3 rounded-xl bg-amber-500/10 text-amber-400 border border-amber-500/20 shrink-0">
-            <Bell className="w-6 h-6 animate-bounce" />
-          </div>
-          <div className="flex-1">
-            <div className="flex items-center gap-2">
-              <span className="text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-300 border border-amber-500/30 flex items-center gap-1">
-                <Pin className="w-3 h-3" /> Pinned Announcement
-              </span>
-              <span className="text-xs text-slate-400">• {new Date(pinnedNotice.createdAt).toLocaleDateString()}</span>
-            </div>
-            <h3 className="text-base font-bold text-slate-100 mt-1">{pinnedNotice.title}</h3>
-            <p className="text-xs text-slate-300 mt-1 leading-relaxed">{pinnedNotice.content}</p>
-          </div>
-        </div>
-      )}
-
-      {/* Filter and Search Bar */}
-      <div className="p-4 rounded-2xl bg-slate-900/80 border border-slate-800 flex flex-col sm:flex-row gap-3 items-center justify-between">
+      {/* Filter Bar */}
+      <Card className="p-4 flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
         <div className="relative w-full sm:w-80">
-          <Search className="w-4 h-4 absolute left-3.5 top-3 text-slate-500" />
-          <input
+          <Search className="w-4 h-4 text-ink-subtle absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Input
             type="text"
-            placeholder="Search announcement keywords..."
+            placeholder="Search announcements..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-10 pr-4 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-violet-500"
+            className="pl-10"
+            aria-label="Search notices"
           />
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
-          {/* Category Filter */}
-          <select
+        <div className="flex flex-wrap items-center gap-2">
+          <Select
             value={categoryFilter}
             onChange={(e) => setCategoryFilter(e.target.value)}
-            className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-300 focus:outline-none focus:border-violet-500"
+            aria-label="Filter by category"
+            className="w-auto min-w-[140px] py-2 text-xs"
           >
             <option value="all">All Categories</option>
             <option value="maintenance">Maintenance</option>
-            <option value="rules">Rules & Policies</option>
-            <option value="events">Events & Mess</option>
+            <option value="rules">Rules &amp; Policies</option>
+            <option value="events">Events &amp; Mess</option>
+            <option value="emergency">Emergency</option>
             <option value="general">General</option>
-          </select>
+          </Select>
 
-          {/* Priority Filter */}
-          <select
+          <Select
             value={priorityFilter}
             onChange={(e) => setPriorityFilter(e.target.value)}
-            className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-300 focus:outline-none focus:border-violet-500"
+            aria-label="Filter by priority"
+            className="w-auto min-w-[130px] py-2 text-xs"
           >
             <option value="all">All Priorities</option>
             <option value="urgent">Urgent</option>
             <option value="high">High</option>
             <option value="medium">Medium</option>
             <option value="low">Low</option>
-          </select>
+          </Select>
 
-          <button
-            onClick={fetchNotices}
-            title="Reload Notices"
-            className="p-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-400 hover:text-slate-200"
-          >
-            <RefreshCw className="w-4 h-4" />
-          </button>
+          {hasFilters && (
+            <Button variant="ghost" size="xs" onClick={resetFilters}>
+              Clear
+            </Button>
+          )}
         </div>
-      </div>
+      </Card>
+
+      {/* Pinned / Urgent Highlights (rendered once with full actions to avoid duplicate cards) */}
+      {!loading && !error && pinnedBannerNotices.length > 0 && (
+        <div className="space-y-3">
+          <AnimatePresence mode="popLayout">
+            {pinnedBannerNotices.map((pinned) => {
+              const meta = NOTICE_CATEGORIES[pinned.category] || NOTICE_CATEGORIES.general;
+              const Icon = meta.icon;
+              const hasRead = Boolean(
+                pinned.readBy?.some((r) => String(r?._id || r) === userId)
+              );
+              const ackCount =
+                typeof pinned.readCount === 'number'
+                  ? pinned.readCount
+                  : pinned.readBy?.length || 0;
+              const roles =
+                Array.isArray(pinned.targetRoles) && pinned.targetRoles.length > 0
+                  ? pinned.targetRoles
+                  : ['all'];
+
+              return (
+                <motion.div
+                  layout="position"
+                  key={pinned._id}
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, scale: 0.98 }}
+                  transition={{ duration: 0.2, ease: EASE_OUT }}
+                  className="p-5 rounded-2xl bg-amber-50/80 dark:bg-amber-500/[0.08] border border-amber-200 dark:border-amber-500/25 flex flex-col sm:flex-row items-start gap-4"
+                >
+                  <div className="w-11 h-11 rounded-xl bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300 flex items-center justify-center shrink-0">
+                    <Bell className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0 flex-1 space-y-2.5 w-full">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Badge tone="warning">
+                          <Pin className="w-3 h-3" />
+                          {pinned.priority === 'urgent' ? 'Urgent Alert' : 'Pinned Notice'}
+                        </Badge>
+                        <Badge tone={meta.tone}>
+                          <Icon className="w-3 h-3" />
+                          {meta.label}
+                        </Badge>
+                        {(pinned.priority === 'urgent' || pinned.priority === 'high') && (
+                          <StatusBadge status={pinned.priority} />
+                        )}
+                      </div>
+                      <span className="text-xs text-ink-subtle whitespace-nowrap">
+                        {formatDate(pinned.createdAt)}
+                      </span>
+                    </div>
+
+                    <div>
+                      <h2 className="text-base font-bold text-ink">{pinned.title}</h2>
+                      <p className="text-sm text-ink-muted mt-1 leading-relaxed whitespace-pre-line">{pinned.content}</p>
+                    </div>
+
+                    <div className="pt-2.5 border-t border-amber-200/70 dark:border-amber-500/20 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2.5 text-xs text-ink-subtle">
+                        <span className="inline-flex items-center gap-1">
+                          <Users className="w-3.5 h-3.5" />
+                          {roles.map((r) => ROLE_LABELS[r] || r).join(', ')}
+                        </span>
+                        <span>•</span>
+                        <span>By <strong className="text-ink font-medium">{pinned.postedBy || 'Admin'}</strong></span>
+                        <span className="inline-flex items-center gap-1 tabular-nums">
+                          <Eye className="w-3.5 h-3.5" /> {ackCount} read
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        {!isAdmin && (
+                          <Button
+                            variant={hasRead ? 'secondary' : 'primary'}
+                            size="xs"
+                            disabled={hasRead}
+                            onClick={() => handleAcknowledge(pinned._id)}
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            {hasRead ? 'Acknowledged' : 'Mark as Read'}
+                          </Button>
+                        )}
+                        {isAdmin && (
+                          <>
+                            <Button
+                              variant="ghost"
+                              size="icon-sm"
+                              onClick={() => openEditModal(pinned)}
+                              aria-label={`Edit notice ${pinned.title}`}
+                              title="Edit Notice"
+                            >
+                              <Edit3 className="w-4 h-4" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon-sm"
+                              onClick={() => setDeleteTargetId(pinned._id)}
+                              aria-label={`Delete notice ${pinned.title}`}
+                              title="Delete Notice"
+                              className="text-ink-subtle hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </Button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </motion.div>
+              );
+            })}
+          </AnimatePresence>
+        </div>
+      )}
 
       {/* Notices Grid */}
-      {loading ? (
-        <div className="min-h-[30vh] flex flex-col items-center justify-center gap-2">
-          <div className="animate-spin rounded-full h-8 w-8 border-4 border-violet-500 border-t-transparent"></div>
-          <p className="text-xs text-slate-400">Loading notices...</p>
-        </div>
+      {error ? (
+        <ErrorState title="Could not load notices" message={error} onRetry={fetchNotices} />
+      ) : loading ? (
+        <CardGridSkeleton count={4} className="grid-cols-1 md:grid-cols-2 lg:grid-cols-2" />
       ) : filteredNotices.length === 0 ? (
-        <div className="p-12 text-center rounded-2xl bg-slate-900/40 border border-slate-800">
-          <Megaphone className="w-10 h-10 text-slate-600 mx-auto mb-2" />
-          <p className="text-sm font-semibold text-slate-300">No announcements found</p>
-          <p className="text-xs text-slate-500 mt-1">Check back later or broadcast a new notice.</p>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-          {filteredNotices.map((notice) => {
-            const meta = NOTICE_CATEGORIES[notice.category] || NOTICE_CATEGORIES.general;
-            const Icon = meta.icon;
-            const isUrgent = notice.priority === 'urgent' || notice.priority === 'high';
-            const hasRead = notice.readBy?.includes(userId);
+        <EmptyState
+          icon={Megaphone}
+          title={hasFilters ? 'No announcements match your filters' : 'No announcements posted yet'}
+          description={
+            hasFilters
+              ? 'Try clearing your search or changing category and priority filters.'
+              : 'Important hostel updates and policy notices will appear here.'
+          }
+          action={
+            hasFilters ? (
+              <Button variant="secondary" onClick={resetFilters}>
+                Reset Filters
+              </Button>
+            ) : isAdmin ? (
+              <Button onClick={openAddModal}>
+                <Plus className="w-4 h-4" />
+                Broadcast Notice
+              </Button>
+            ) : null
+          }
+        />
+      ) : regularNotices.length > 0 ? (
+        <>
+          <div className={regularNotices.length === 1 ? 'grid grid-cols-1' : 'grid grid-cols-1 md:grid-cols-2 gap-4'}>
+            <AnimatePresence mode="popLayout">
+            {pagedNotices.map((notice) => {
+              const meta = NOTICE_CATEGORIES[notice.category] || NOTICE_CATEGORIES.general;
+              const Icon = meta.icon;
+              const hasRead = Boolean(
+                notice.readBy?.some((r) => String(r?._id || r) === userId)
+              );
+              const ackCount =
+                typeof notice.readCount === 'number'
+                  ? notice.readCount
+                  : notice.readBy?.length || 0;
+              const roles =
+                Array.isArray(notice.targetRoles) && notice.targetRoles.length > 0
+                  ? notice.targetRoles
+                  : ['all'];
 
-            return (
-              <div
-                key={notice._id}
-                className="p-6 rounded-2xl bg-slate-900/80 border border-slate-800 hover:border-slate-700 transition-all flex flex-col justify-between shadow-lg relative group space-y-4"
-              >
-                <div>
-                  {/* Top Bar: Category & Priority */}
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className={`text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-full border flex items-center gap-1.5 ${meta.color}`}>
-                        <Icon className="w-3 h-3" />
-                        {meta.label}
+              return (
+                <motion.div
+                  layout="position"
+                  key={notice._id}
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, scale: 0.97 }}
+                  transition={{ duration: 0.2, ease: EASE_OUT }}
+                  className="h-full"
+                >
+                <Card hover className="p-5 flex flex-col justify-between gap-4 h-full">
+                  <div className="space-y-3">
+                    {/* Top row */}
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Badge tone={meta.tone}>
+                          <Icon className="w-3 h-3" />
+                          {meta.label}
+                        </Badge>
+                        {(notice.priority === 'urgent' || notice.priority === 'high') && (
+                          <StatusBadge status={notice.priority} />
+                        )}
+                      </div>
+                      <span className="text-xs text-ink-subtle whitespace-nowrap">
+                        {formatDate(notice.createdAt)}
                       </span>
-                      {isUrgent && (
-                        <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-rose-500/10 text-rose-400 border border-rose-500/20 flex items-center gap-1">
-                          <Flame className="w-3 h-3 animate-pulse" />
-                          {notice.priority}
-                        </span>
-                      )}
-                      {notice.isPinned && (
-                        <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-indigo-500/10 text-indigo-300 border border-indigo-500/20 flex items-center gap-1">
-                          <Pin className="w-2.5 h-2.5" /> Pinned
-                        </span>
-                      )}
                     </div>
 
-                    <span className="text-[11px] text-slate-500">
-                      {new Date(notice.createdAt).toLocaleDateString()}
-                    </span>
-                  </div>
-
-                  <h3 className="text-lg font-bold text-slate-100 mt-3">{notice.title}</h3>
-                  <p className="text-xs text-slate-300 mt-2 leading-relaxed whitespace-pre-line">{notice.content}</p>
-
-                  <div className="mt-4 pt-3 border-t border-slate-800/80 flex items-center justify-between text-[11px] text-slate-400">
-                    <span>Posted by: <strong className="text-slate-300">{notice.postedBy}</strong></span>
-                    <span className="flex items-center gap-1">
-                      <Eye className="w-3 h-3 text-slate-500" />
-                      {notice.readBy?.length || 0} Acknowledged
-                    </span>
-                  </div>
-                </div>
-
-                {/* Footer Actions */}
-                <div className="pt-2 flex items-center justify-between gap-2">
-                  {!isAdmin && (
-                    <button
-                      onClick={() => handleAcknowledge(notice._id)}
-                      disabled={hasRead}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-all ${
-                        hasRead
-                          ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
-                          : 'bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm'
-                      }`}
-                    >
-                      <Check className="w-3.5 h-3.5" />
-                      {hasRead ? 'Acknowledged' : 'Mark as Read'}
-                    </button>
-                  )}
-
-                  {isAdmin && (
-                    <div className="flex items-center gap-2 ml-auto">
-                      <button
-                        onClick={() => openEditModal(notice)}
-                        className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-violet-400 transition-colors"
-                        title="Edit Notice"
-                      >
-                        <Edit3 className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        onClick={() => setDeleteTargetId(notice._id)}
-                        className="p-1.5 rounded-lg bg-slate-800 hover:bg-rose-600/20 text-slate-400 hover:text-rose-400 transition-colors"
-                        title="Delete Notice"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                    <div>
+                      <h3 className="text-base font-bold text-ink">{notice.title}</h3>
+                      <p className="text-sm text-ink-muted mt-1.5 leading-relaxed whitespace-pre-line">
+                        {notice.content}
+                      </p>
                     </div>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
 
-      {/* BROADCAST NOTICE MODAL */}
-      {isModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 w-full max-w-md rounded-2xl shadow-2xl overflow-hidden">
-            <div className="p-5 border-b border-slate-800 flex items-center justify-between">
-              <h3 className="text-lg font-bold text-slate-100 flex items-center gap-2">
-                <Megaphone className="w-5 h-5 text-violet-400" />
-                {editingNotice ? 'Edit Announcement' : 'Broadcast Announcement'}
-              </h3>
-              <button onClick={() => setIsModalOpen(false)} className="p-1.5 rounded-lg text-slate-400 hover:text-slate-200">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
+                    {/* Audience badges */}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Users className="w-3.5 h-3.5 text-ink-subtle mr-0.5" />
+                      {roles.map((role) => (
+                        <span
+                          key={role}
+                          className="text-[11px] font-medium px-2 py-0.5 rounded-md bg-surface-muted text-ink-muted border border-line"
+                        >
+                          {ROLE_LABELS[role] || role}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
 
-            <form onSubmit={handleSubmit} className="p-6 space-y-4">
-              {modalError && (
-                <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-xs text-rose-400 flex items-center gap-2">
-                  <AlertCircle className="w-4 h-4 shrink-0" />
-                  <span>{modalError}</span>
-                </div>
-              )}
+                  {/* Footer */}
+                  <div className="pt-3 border-t border-line flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs text-ink-subtle flex items-center gap-3">
+                      <span>
+                        By <strong className="text-ink font-medium">{notice.postedBy || 'Admin'}</strong>
+                      </span>
+                      <span className="inline-flex items-center gap-1 tabular-nums">
+                        <Eye className="w-3.5 h-3.5" />
+                        {ackCount} read
+                      </span>
+                    </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">Announcement Title *</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. Water Tank Cleaning / Diwali Mess Dinner"
-                  value={formData.title}
-                  onChange={(e) => setFormData({ ...formData, title: e.target.value })}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-violet-500"
-                />
-              </div>
+                    <div className="flex items-center gap-1.5">
+                      {!isAdmin && (
+                        <Button
+                          variant={hasRead ? 'secondary' : 'primary'}
+                          size="xs"
+                          disabled={hasRead}
+                          onClick={() => handleAcknowledge(notice._id)}
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          {hasRead ? 'Acknowledged' : 'Mark as Read'}
+                        </Button>
+                      )}
 
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">Category *</label>
-                  <select
-                    value={formData.category}
-                    onChange={(e) => setFormData({ ...formData, category: e.target.value })}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-violet-500"
-                  >
-                    <option value="general">General</option>
-                    <option value="maintenance">Maintenance</option>
-                    <option value="rules">Rules & Policies</option>
-                    <option value="events">Events & Mess</option>
-                    <option value="emergency">Emergency Broadcast</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">Priority *</label>
-                  <select
-                    value={formData.priority}
-                    onChange={(e) => setFormData({ ...formData, priority: e.target.value })}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-violet-500"
-                  >
-                    <option value="low">Low</option>
-                    <option value="medium">Medium</option>
-                    <option value="high">High</option>
-                    <option value="urgent">Urgent</option>
-                  </select>
-                </div>
-              </div>
-
-              {/* Target Audience */}
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">Target Audience</label>
-                <div className="flex flex-wrap items-center gap-3 p-2.5 rounded-xl bg-slate-950 border border-slate-800">
-                  {[
-                    { id: 'all', label: 'All (Everyone)' },
-                    { id: 'tenant', label: 'Tenants Only' },
-                    { id: 'staff', label: 'Staff Only' },
-                    { id: 'admin', label: 'Admin Only' }
-                  ].map((roleOpt) => (
-                    <label key={roleOpt.id} className="flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={formData.targetRoles.includes(roleOpt.id)}
-                        onChange={(e) => {
-                          let next;
-                          if (roleOpt.id === 'all') {
-                            next = e.target.checked ? ['all'] : [];
-                          } else {
-                            const withoutAll = formData.targetRoles.filter(r => r !== 'all');
-                            if (e.target.checked) {
-                              next = [...withoutAll, roleOpt.id];
-                            } else {
-                              next = withoutAll.filter(r => r !== roleOpt.id);
-                            }
-                            if (next.length === 0) next = ['all'];
-                          }
-                          setFormData(prev => ({ ...prev, targetRoles: next }));
-                        }}
-                        className="w-3.5 h-3.5 rounded text-violet-600 bg-slate-900 border-slate-700"
-                      />
-                      <span>{roleOpt.label}</span>
-                    </label>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">Announcement Message *</label>
-                <textarea
-                  rows={4}
-                  required
-                  placeholder="Write the full announcement details here..."
-                  value={formData.content}
-                  onChange={(e) => setFormData({ ...formData, content: e.target.value })}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-violet-500"
-                ></textarea>
-              </div>
-
-              <div className="flex items-center gap-2 pt-1">
-                <input
-                  type="checkbox"
-                  id="pinCheck"
-                  checked={formData.isPinned}
-                  onChange={(e) => setFormData({ ...formData, isPinned: e.target.checked })}
-                  className="w-4 h-4 rounded text-violet-600 bg-slate-950 border-slate-800"
-                />
-                <label htmlFor="pinCheck" className="text-xs text-slate-300 flex items-center gap-1.5 cursor-pointer">
-                  <Pin className="w-3 h-3 text-indigo-400" />
-                  Pin this announcement to the top banner
-                </label>
-              </div>
-
-              <div className="pt-2 flex justify-end gap-3">
-                <button
-                  type="button"
-                  onClick={() => setIsModalOpen(false)}
-                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-300"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="px-5 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-xs font-bold text-white transition-all disabled:opacity-50"
-                >
-                  {submitting ? 'Broadcasting...' : editingNotice ? 'Save Changes' : 'Broadcast Now'}
-                </button>
-              </div>
-            </form>
+                      {isAdmin && (
+                        <>
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            onClick={() => openEditModal(notice)}
+                            aria-label={`Edit notice ${notice.title}`}
+                            title="Edit Notice"
+                          >
+                            <Edit3 className="w-4 h-4" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            onClick={() => setDeleteTargetId(notice._id)}
+                            aria-label={`Delete notice ${notice.title}`}
+                            title="Delete Notice"
+                            className="text-ink-subtle hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </Button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </Card>
+                </motion.div>
+              );
+            })}
+            </AnimatePresence>
           </div>
-        </div>
-      )}
 
-      {/* Confirm Delete Modal */}
+          <Pagination
+            currentPage={page}
+            totalItems={regularNotices.length}
+            pageSize={PAGE_SIZE}
+            onPageChange={setPage}
+          />
+        </>
+      ) : null}
+
+      {/* Create / Edit Modal */}
+      <Modal
+        isOpen={isModalOpen}
+        onClose={() => setIsModalOpen(false)}
+        title={editingNotice ? 'Edit Announcement' : 'Broadcast Announcement'}
+        subtitle="Targeted residents and staff receive an instant in-app notification."
+        icon={Megaphone}
+        size="md"
+        busy={submitting}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setIsModalOpen(false)} disabled={submitting}>
+              Cancel
+            </Button>
+            <Button type="submit" form="notice-form" loading={submitting}>
+              {editingNotice ? 'Save Changes' : 'Broadcast Now'}
+            </Button>
+          </>
+        }
+      >
+        <form id="notice-form" onSubmit={handleSubmit} className="space-y-4">
+          {modalError && (
+            <div
+              role="alert"
+              className="p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/25 text-xs text-rose-700 dark:text-rose-300 flex items-center gap-2"
+            >
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{modalError}</span>
+            </div>
+          )}
+
+          <FormField label="Announcement Title" required>
+            <Input
+              type="text"
+              required
+              minLength={2}
+              maxLength={200}
+              placeholder="e.g. Water tank cleaning or festival dinner"
+              value={formData.title}
+              onChange={(e) => setFormData((prev) => ({ ...prev, title: e.target.value }))}
+            />
+          </FormField>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <FormField label="Category" required>
+              <Select
+                value={formData.category}
+                onChange={(e) => setFormData((prev) => ({ ...prev, category: e.target.value }))}
+              >
+                <option value="general">General</option>
+                <option value="maintenance">Maintenance</option>
+                <option value="rules">Rules &amp; Policies</option>
+                <option value="events">Events &amp; Mess</option>
+                <option value="emergency">Emergency Broadcast</option>
+              </Select>
+            </FormField>
+
+            <FormField label="Priority" required>
+              <Select
+                value={formData.priority}
+                onChange={(e) => setFormData((prev) => ({ ...prev, priority: e.target.value }))}
+              >
+                <option value="low">Low</option>
+                <option value="medium">Medium</option>
+                <option value="high">High</option>
+                <option value="urgent">Urgent</option>
+              </Select>
+            </FormField>
+          </div>
+
+          <fieldset className="space-y-1.5">
+            <legend className="block text-xs font-semibold text-ink-muted">
+              Target Audience
+            </legend>
+            <div className="flex flex-wrap gap-3 p-3 rounded-xl bg-surface-muted/70 border border-line">
+              {[
+                { id: 'all', label: 'Everyone' },
+                { id: 'tenant', label: 'Tenants' },
+                { id: 'staff', label: 'Staff' },
+                { id: 'admin', label: 'Admin' },
+              ].map((roleOpt) => (
+                <label
+                  key={roleOpt.id}
+                  className="inline-flex items-center gap-2 text-xs font-medium text-ink cursor-pointer"
+                >
+                  <input
+                    type="checkbox"
+                    checked={formData.targetRoles.includes(roleOpt.id)}
+                    onChange={(e) => handleToggleRole(roleOpt.id, e.target.checked)}
+                    className="w-4 h-4 rounded border-line-strong text-brand focus:ring-brand/40"
+                  />
+                  <span>{roleOpt.label}</span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+
+          <FormField label="Message" required hint="Minimum 5 characters">
+            <Textarea
+              rows={4}
+              required
+              minLength={5}
+              maxLength={5000}
+              placeholder="Write the full announcement details here..."
+              value={formData.content}
+              onChange={(e) => setFormData((prev) => ({ ...prev, content: e.target.value }))}
+            />
+          </FormField>
+
+          <label className="flex items-center gap-2.5 text-xs font-medium text-ink cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={formData.isPinned}
+              onChange={(e) => setFormData((prev) => ({ ...prev, isPinned: e.target.checked }))}
+              className="w-4 h-4 rounded border-line-strong text-brand focus:ring-brand/40"
+            />
+            <Pin className="w-3.5 h-3.5 text-brand" />
+            <span>Pin this notice to the top highlight banner</span>
+          </label>
+        </form>
+      </Modal>
+
       <ConfirmDeleteModal
         isOpen={!!deleteTargetId}
         onCancel={() => setDeleteTargetId(null)}
         onConfirm={handleDeleteConfirm}
+        loading={deleting}
         title="Delete Announcement"
         message="Are you sure you want to remove this notice? It will be removed from all resident dashboards."
       />

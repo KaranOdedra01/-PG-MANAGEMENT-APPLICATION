@@ -1,24 +1,28 @@
 import mongoose from 'mongoose';
 import { config } from './env.js';
+import { verifyTarget } from '../utils/readiness.js';
 
-export const connectDB = async () => {
-  const uri = config.mongoUri;
-  
-  if (!uri || uri.trim() === '') {
-    const errorMsg = 'FATAL: MONGO_URI is not defined. Please configure MONGO_URI in your environment.';
-    console.error(`❌ ${errorMsg}`);
-    throw new Error(errorMsg);
-  }
+let pending;
+let ready;
+mongoose.connection.on('disconnected', () => { ready = undefined; });
 
-  try {
-    const conn = await mongoose.connect(uri, {
-      serverSelectionTimeoutMS: 5000,
-    });
-    console.log(`✅ MongoDB Connected: ${conn.connection.host}/${conn.connection.name}`);
-    return conn;
-  } catch (error) {
-    console.error(`❌ FATAL MongoDB Connection Error: ${error.message}`);
-    console.error(`👉 Please ensure MongoDB is running and MONGO_URI is correct.`);
-    throw error;
-  }
-};
+export async function connectDB() {
+  if (pending) return pending;
+  if (mongoose.connection.readyState === 1 && ready === mongoose.connection.db) return ready;
+  pending = (async () => {
+    if (!config.mongoUri) throw new Error('Missing MongoDB configuration');
+    const production = config.nodeEnv === 'production' || Boolean(process.env.VERCEL);
+    if (mongoose.connection.readyState !== 1) {
+      await mongoose.connect(config.mongoUri, {
+        serverSelectionTimeoutMS: 6000,
+        ...(production && {autoCreate:false,autoIndex:false})
+      });
+    }
+    const db = mongoose.connection.db;
+    if (production) await verifyTarget(db, { deep: false });
+    ready = db;
+    return db;
+  })();
+  try { return await pending; }
+  finally { pending = undefined; }
+}

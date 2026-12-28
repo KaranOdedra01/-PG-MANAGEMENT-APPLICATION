@@ -11,8 +11,8 @@ export const validate = (schema, source = 'body') => {
       req[source] = parsed;
       next();
     } catch (error) {
-      if (error.errors) {
-        const formattedErrors = error.errors.map(err => ({
+      if (error.issues) {
+        const formattedErrors = error.issues.map(err => ({
           field: err.path.join('.'),
           message: err.message
         }));

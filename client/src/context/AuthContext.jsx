@@ -14,14 +14,29 @@ export const AuthProvider = ({ children }) => {
 
       if (token && cachedUser) {
         try {
-          setUser(JSON.parse(cachedUser));
+          const parsed = JSON.parse(cachedUser);
+          setUser(parsed);
+        } catch {
+          localStorage.removeItem('pg_auth_token');
+          localStorage.removeItem('pg_user_data');
+          setLoading(false);
+          return;
+        }
+        try {
           const res = await api.get('/auth/me');
           if (res.data?.data) {
-            setUser(res.data.data);
-            localStorage.setItem('pg_user_data', JSON.stringify(res.data.data));
+            const { token: _ignored, ...safeUser } = res.data.data;
+            setUser(safeUser);
+            localStorage.setItem('pg_user_data', JSON.stringify(safeUser));
           }
         } catch (err) {
-          console.warn('Auth token validation fallback:', err.message);
+          if (err.response?.status === 403 || err.response?.status === 401) {
+            localStorage.removeItem('pg_auth_token');
+            localStorage.removeItem('pg_user_data');
+            setUser(null);
+          } else {
+            console.warn('Auth token validation fallback:', err.message);
+          }
         }
       }
       setLoading(false);
@@ -30,33 +45,50 @@ export const AuthProvider = ({ children }) => {
     initAuth();
   }, []);
 
-  const login = async (email, password) => {
-    const res = await api.post('/auth/login', { email, password });
+  const persistSession = (payload) => {
+    const { token, ...userData } = payload;
+    localStorage.setItem('pg_auth_token', token);
+    localStorage.setItem('pg_user_data', JSON.stringify(userData));
+    setUser(userData);
+    return userData;
+  };
+
+  const login = async (identifier, password, pgCode = '') => {
+    const body = { identifier, email: identifier, password };
+    if (pgCode && pgCode.trim()) body.pgCode = pgCode.trim().toUpperCase();
+    const res = await api.post('/auth/login', body);
     if (res.data.success) {
-      const userData = res.data.data;
-      localStorage.setItem('pg_auth_token', userData.token);
-      localStorage.setItem('pg_user_data', JSON.stringify(userData));
-      setUser(userData);
-      return userData;
+      return persistSession(res.data.data);
     }
     throw new Error(res.data.message || 'Login failed');
   };
 
   const register = async (formData) => {
-    const res = await api.post('/auth/register', formData);
+    const res = await api.post('/auth/register', {
+      ...formData,
+      pgCode: (formData.pgCode || '').trim().toUpperCase(),
+    });
     if (res.data.success) {
-      const userData = res.data.data;
-      localStorage.setItem('pg_auth_token', userData.token);
-      localStorage.setItem('pg_user_data', JSON.stringify(userData));
-      setUser(userData);
-      return userData;
+      return persistSession(res.data.data);
     }
     throw new Error(res.data.message || 'Registration failed');
   };
 
+  const registerPg = async (formData) => {
+    const res = await api.post('/auth/register-pg', {
+      ...formData,
+      pgCode: (formData.pgCode || '').trim().toUpperCase(),
+    });
+    if (res.data.success) {
+      return persistSession(res.data.data);
+    }
+    throw new Error(res.data.message || 'PG workspace creation failed');
+  };
+
   const updateUser = (userData) => {
-    localStorage.setItem('pg_user_data', JSON.stringify(userData));
-    setUser(userData);
+    const { token: _ignored, ...safeUser } = userData || {};
+    localStorage.setItem('pg_user_data', JSON.stringify(safeUser));
+    setUser(safeUser);
   };
 
   const logout = () => {
@@ -66,7 +98,7 @@ export const AuthProvider = ({ children }) => {
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, register, updateUser, logout, isAuthenticated: !!user }}>
+    <AuthContext.Provider value={{ user, loading, login, register, registerPg, updateUser, logout, isAuthenticated: !!user }}>
       {children}
     </AuthContext.Provider>
   );

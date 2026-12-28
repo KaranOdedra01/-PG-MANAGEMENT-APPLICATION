@@ -1,27 +1,36 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
 import api from '../api/axios';
-import { 
-  UtensilsCrossed, 
-  Sun, 
-  Sunrise, 
-  Moon, 
-  Coffee, 
-  Users, 
-  CheckCircle2, 
-  XCircle, 
-  Edit3, 
-  Sparkles, 
-  Calendar, 
-  Clock, 
-  DollarSign, 
-  RefreshCw, 
-  X, 
-  Check, 
-  Flame,
+import { DEFAULT_TIMEZONE, formatCurrency } from '../config/brand';
+import {
+  Card,
+  CardHeader,
+  PageHeader,
+  Button,
+  Badge,
+  Modal,
+  FormField,
+  Input,
+  Select,
+  Textarea,
+  CardGridSkeleton,
+  EmptyState,
+  ErrorState,
+} from '../components/ui';
+import {
+  UtensilsCrossed,
+  Sun,
+  Sunrise,
+  Moon,
+  Coffee,
+  CheckCircle2,
+  Edit3,
+  Sparkles,
+  RefreshCw,
   ChefHat,
   Eye,
-  EyeOff
+  EyeOff,
 } from 'lucide-react';
 
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
@@ -31,91 +40,78 @@ const MEAL_CONFIG = [
     id: 'breakfast',
     title: 'Breakfast',
     icon: Sunrise,
-    color: 'amber',
-    borderColor: 'hover:border-amber-500/30',
-    iconBg: 'bg-amber-500/10 text-amber-400 border-amber-500/20',
+    iconTone: 'bg-amber-50 text-amber-600 dark:bg-amber-500/15 dark:text-amber-400',
+    barTone: 'bg-amber-500',
     timeLabel: '7:30 – 10:00 AM',
-    startHour: 7,
-    startMinute: 30,
-    endHour: 10,
-    endMinute: 0,
-    field: 'breakfast'
+    startMinutes: 7 * 60 + 30,
+    endMinutes: 10 * 60,
+    field: 'breakfast',
   },
   {
     id: 'lunch',
     title: 'Lunch',
     icon: Sun,
-    color: 'emerald',
-    borderColor: 'hover:border-emerald-500/30',
-    iconBg: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20',
+    iconTone: 'bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400',
+    barTone: 'bg-emerald-500',
     timeLabel: '12:30 – 2:30 PM',
-    startHour: 12,
-    startMinute: 30,
-    endHour: 14,
-    endMinute: 30,
-    field: 'lunch'
+    startMinutes: 12 * 60 + 30,
+    endMinutes: 14 * 60 + 30,
+    field: 'lunch',
   },
   {
     id: 'snacks',
     title: 'Evening Snacks',
     icon: Coffee,
-    color: 'violet',
-    borderColor: 'hover:border-violet-500/30',
-    iconBg: 'bg-violet-500/10 text-violet-400 border-violet-500/20',
+    iconTone: 'bg-accent-soft text-accent',
+    barTone: 'bg-accent',
     timeLabel: '5:00 – 6:30 PM',
-    startHour: 17,
-    startMinute: 0,
-    endHour: 18,
-    endMinute: 30,
-    field: 'snacks'
+    startMinutes: 17 * 60,
+    endMinutes: 18 * 60 + 30,
+    field: 'snacks',
   },
   {
     id: 'dinner',
     title: 'Dinner',
     icon: Moon,
-    color: 'indigo',
-    borderColor: 'hover:border-indigo-500/30',
-    iconBg: 'bg-indigo-500/10 text-indigo-400 border-indigo-500/20',
+    iconTone: 'bg-brand-soft text-brand-text',
+    barTone: 'bg-brand',
     timeLabel: '8:00 – 10:00 PM',
-    startHour: 20,
-    startMinute: 0,
-    endHour: 22,
-    endMinute: 0,
-    field: 'dinner'
-  }
+    startMinutes: 20 * 60,
+    endMinutes: 22 * 60,
+    field: 'dinner',
+  },
 ];
+
+const getCurrentMinutes = () => {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: DEFAULT_TIMEZONE,
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(new Date());
+  const h = Number(parts.find((p) => p.type === 'hour')?.value ?? 0);
+  const m = Number(parts.find((p) => p.type === 'minute')?.value ?? 0);
+  return h * 60 + m;
+};
 
 export const Mess = () => {
   const { user } = useAuth();
+  const toast = useToast();
   const isAdmin = user?.role === 'admin';
   const isTenant = user?.role === 'tenant';
 
   const [menu, setMenu] = useState([]);
   const [headcount, setHeadcount] = useState(null);
   const [mySubscription, setMySubscription] = useState(null);
-  const [selectedDay, setSelectedDay] = useState('Monday');
+  const [selectedDay, setSelectedDay] = useState(() =>
+    new Date().toLocaleDateString('en-US', { weekday: 'long', timeZone: DEFAULT_TIMEZONE })
+  );
+  const [currentMinutes, setCurrentMinutes] = useState(getCurrentMinutes);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const [showFinishedMeals, setShowFinishedMeals] = useState(false);
+  const [togglingMeal, setTogglingMeal] = useState('');
 
-  const currentDayName = new Date().toLocaleDateString('en-US', { weekday: 'long' });
-  const isSelectedDayToday = selectedDay.toLowerCase() === currentDayName.toLowerCase();
-
-  const isMealFinished = (meal) => {
-    const now = new Date();
-    const currentMinutes = now.getHours() * 60 + now.getMinutes();
-    const endMinutes = meal.endHour * 60 + meal.endMinute;
-    return currentMinutes >= endMinutes;
-  };
-
-  const isMealOngoing = (meal) => {
-    const now = new Date();
-    const currentMinutes = now.getHours() * 60 + now.getMinutes();
-    const startMinutes = meal.startHour * 60 + meal.startMinute;
-    const endMinutes = meal.endHour * 60 + meal.endMinute;
-    return currentMinutes >= startMinutes && currentMinutes < endMinutes;
-  };
-
-  // Edit Menu Modal
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [editFormData, setEditFormData] = useState({
     day: 'Monday',
@@ -123,26 +119,58 @@ export const Mess = () => {
     lunch: '',
     snacks: '',
     dinner: '',
-    specialNote: ''
+    specialNote: '',
   });
   const [submitting, setSubmitting] = useState(false);
 
-  // Change Plan Modal
   const [isPlanModalOpen, setIsPlanModalOpen] = useState(false);
-  const [planFormData, setPlanFormData] = useState({
-    plan: 'full',
-    diet: 'Vegetarian'
-  });
+  const [planFormData, setPlanFormData] = useState({ plan: 'full', diet: 'Vegetarian' });
   const [planSubmitting, setPlanSubmitting] = useState(false);
 
   useEffect(() => {
-    if (mySubscription?.subscription) {
-      setPlanFormData({
-        plan: mySubscription.subscription.plan || 'full',
-        diet: mySubscription.subscription.diet || 'Vegetarian'
-      });
+    const timer = setInterval(() => setCurrentMinutes(getCurrentMinutes()), 60000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const currentDayName = new Date().toLocaleDateString('en-US', { weekday: 'long', timeZone: DEFAULT_TIMEZONE });
+  const isSelectedDayToday = selectedDay.toLowerCase() === currentDayName.toLowerCase();
+
+  const fetchData = useCallback(async () => {
+    try {
+      setLoading(true);
+      setError('');
+      const requests = [api.get('/mess/menu')];
+      if (!isTenant) requests.push(api.get('/mess/headcount'));
+      if (isTenant) requests.push(api.get('/mess/my-subscription'));
+      const [menuRes, secondRes] = await Promise.all(requests);
+      if (menuRes.data?.success) setMenu(menuRes.data.data || []);
+      if (!isTenant && secondRes?.data?.success) setHeadcount(secondRes.data.data);
+      if (isTenant && secondRes?.data?.success) setMySubscription(secondRes.data.data);
+    } catch (err) {
+      setError(err.response?.data?.message || 'Failed to load mess details.');
+    } finally {
+      setLoading(false);
     }
-  }, [mySubscription]);
+  }, [isTenant]);
+
+  useEffect(() => {
+    fetchData();
+  }, [fetchData]);
+
+  const activeDayMenu = menu.find((m) => m.day.toLowerCase() === selectedDay.toLowerCase()) || menu[0];
+
+  const handleToggleAttendance = async (mealType, currentAttending) => {
+    setTogglingMeal(mealType);
+    try {
+      await api.patch('/mess/attendance', { mealType, attending: !currentAttending });
+      toast.success(`Marked ${!currentAttending ? 'attending' : 'skipping'} ${mealType}`);
+      fetchData();
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to update meal attendance');
+    } finally {
+      setTogglingMeal('');
+    }
+  };
 
   const handlePlanSubmit = async (e) => {
     e.preventDefault();
@@ -150,63 +178,15 @@ export const Mess = () => {
     try {
       await api.patch('/mess/plan', planFormData);
       setIsPlanModalOpen(false);
+      toast.success('Meal plan updated');
       fetchData();
     } catch (err) {
-      alert(err.response?.data?.message || 'Failed to update meal plan');
+      toast.error(err.response?.data?.message || 'Failed to update meal plan');
     } finally {
       setPlanSubmitting(false);
     }
   };
 
-  const fetchData = async () => {
-    try {
-      setLoading(true);
-      const [menuRes, headRes] = await Promise.all([
-        api.get('/mess/menu'),
-        api.get('/mess/headcount')
-      ]);
-      if (menuRes.data?.success) setMenu(menuRes.data.data);
-      if (headRes.data?.success) setHeadcount(headRes.data.data);
-
-      if (isTenant) {
-        const subRes = await api.get('/mess/my-subscription');
-        if (subRes.data?.success) setMySubscription(subRes.data.data);
-      }
-    } catch (err) {
-      console.error('Failed to load mess data:', err);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    // Determine current day of week
-    const currentDayName = new Date().toLocaleDateString('en-US', { weekday: 'long' });
-    if (DAYS.includes(currentDayName)) {
-      setSelectedDay(currentDayName);
-    }
-    fetchData();
-  }, [user]);
-
-  const activeDayMenu = menu.find(m => m.day.toLowerCase() === selectedDay.toLowerCase()) || menu[0];
-
-  const handleToggleAttendance = async (mealType) => {
-    try {
-      await api.patch('/mess/attendance', { mealType });
-      fetchData();
-    } catch (err) {
-      alert('Failed to update meal attendance');
-    }
-  };
-
-  const handlePlanChange = async (newPlan) => {
-    try {
-      await api.patch('/mess/plan', { plan: newPlan });
-      fetchData();
-    } catch (err) {
-      alert('Failed to change meal plan');
-    }
-  };
   const openEditModal = (dayMenu) => {
     setEditFormData({
       day: dayMenu.day,
@@ -214,7 +194,7 @@ export const Mess = () => {
       lunch: dayMenu.lunch,
       snacks: dayMenu.snacks,
       dinner: dayMenu.dinner,
-      specialNote: dayMenu.specialNote || ''
+      specialNote: dayMenu.specialNote || '',
     });
     setIsEditModalOpen(true);
   };
@@ -225,476 +205,390 @@ export const Mess = () => {
     try {
       await api.put('/mess/menu', editFormData);
       setIsEditModalOpen(false);
+      toast.success(`${editFormData.day} menu updated`);
       fetchData();
     } catch (err) {
-      alert('Failed to update menu');
+      toast.error(err.response?.data?.message || 'Failed to update menu');
     } finally {
       setSubmitting(false);
     }
   };
+
+  const handleLoadTemplate = async () => {
+    setSubmitting(true);
+    try {
+      await api.post('/mess/menu/seed-template');
+      toast.success('Starter 7-day menu loaded');
+      fetchData();
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to load starter menu');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const finishedCountToday = isSelectedDayToday
+    ? MEAL_CONFIG.filter((meal) => currentMinutes >= meal.endMinutes).length
+    : 0;
+
+  const displayedMeals =
+    isSelectedDayToday && !showFinishedMeals
+      ? MEAL_CONFIG.filter((meal) => currentMinutes < meal.endMinutes)
+      : MEAL_CONFIG;
+
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 mb-1">
-            <span className="text-xs font-semibold uppercase tracking-wider text-emerald-400 bg-emerald-500/10 px-2.5 py-0.5 rounded-full border border-emerald-500/20">
-              Module 9 • Mess & Dining Facility
-            </span>
-          </div>
-          <h2 className="text-2xl md:text-3xl font-extrabold text-slate-100 tracking-tight flex items-center gap-2.5">
-            <UtensilsCrossed className="w-7 h-7 text-emerald-400" />
-            Hostel Mess & Dining
-          </h2>
-          <p className="text-sm text-slate-400 mt-1">
-            Weekly 4-meal curated menu, live dining headcounts, diet preferences, and meal attendance toggles.
-          </p>
-        </div>
+      <PageHeader
+        badge="Dining & Kitchen"
+        title="Mess & Food"
+        subtitle="Weekly 4-meal menu, live kitchen headcounts, diet preferences, and attendance opt-outs."
+        actions={
+          <Button variant="secondary" onClick={fetchData} loading={loading}>
+            <RefreshCw className="w-3.5 h-3.5" />
+            Refresh
+          </Button>
+        }
+      />
 
-        <button
-          onClick={fetchData}
-          title="Reload Mess Data"
-          className="p-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition-colors self-start sm:self-auto"
-        >
-          <RefreshCw className="w-4 h-4" />
-        </button>
-      </div>
+      {error && <ErrorState message={error} onRetry={fetchData} />}
 
-      {/* Headcount Bar (Admin & Staff) */}
-      {headcount && (
-        <div className="p-5 rounded-2xl bg-slate-900/80 border border-slate-800">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
-            <div>
-              <span className="text-xs font-bold uppercase tracking-wider text-indigo-400 flex items-center gap-1.5">
-                <ChefHat className="w-4 h-4" /> Today's Live Kitchen Headcount
-              </span>
-              <p className="text-xs text-slate-400 mt-0.5">Estimated portions based on resident meal attendance</p>
-            </div>
-            <span className="text-xs font-semibold text-slate-300 bg-slate-800 px-3 py-1 rounded-lg">
-              Total Subscribed Residents: {headcount.totalSubscribedTenants}
-            </span>
-          </div>
-
-          <div className="grid grid-cols-3 gap-3 text-center">
-            <div className="p-3.5 rounded-xl bg-slate-950/60 border border-slate-800/80">
-              <span className="text-xs text-slate-400 block flex items-center justify-center gap-1">
-                <Sunrise className="w-3.5 h-3.5 text-amber-400" /> Breakfast
-              </span>
-              <span className="text-2xl font-black text-amber-400 mt-1 block">
-                {headcount.headcount?.breakfast || 0}
-              </span>
-              <span className="text-[10px] text-slate-500">7:30 AM – 9:30 AM</span>
-            </div>
-
-            <div className="p-3.5 rounded-xl bg-slate-950/60 border border-slate-800/80">
-              <span className="text-xs text-slate-400 block flex items-center justify-center gap-1">
-                <Sun className="w-3.5 h-3.5 text-emerald-400" /> Lunch
-              </span>
-              <span className="text-2xl font-black text-emerald-400 mt-1 block">
-                {headcount.headcount?.lunch || 0}
-              </span>
-              <span className="text-[10px] text-slate-500">12:30 PM – 2:30 PM</span>
-            </div>
-
-            <div className="p-3.5 rounded-xl bg-slate-950/60 border border-slate-800/80">
-              <span className="text-xs text-slate-400 block flex items-center justify-center gap-1">
-                <Moon className="w-3.5 h-3.5 text-indigo-400" /> Dinner
-              </span>
-              <span className="text-2xl font-black text-indigo-400 mt-1 block">
-                {headcount.headcount?.dinner || 0}
-              </span>
-              <span className="text-[10px] text-slate-500">8:00 PM – 10:00 PM</span>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Tenant Daily Meal Attendance Switchers */}
-      {isTenant && mySubscription && (
-        <div className="p-5 rounded-2xl bg-gradient-to-r from-indigo-950/40 via-slate-900 to-slate-900 border border-indigo-500/20 shadow-md">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
-            <div>
-              <h3 className="text-sm font-bold text-slate-100 flex items-center gap-2">
-                <ChefHat className="w-4 h-4 text-indigo-400" />
-                My Today's Dining Attendance
-              </h3>
-              <p className="text-xs text-slate-400 mt-0.5">
-                Toggle if you plan to skip a meal today to help us eliminate food waste.
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
-              <span className="text-xs font-semibold text-emerald-400 bg-emerald-500/10 px-2.5 py-1 rounded-full border border-emerald-500/20">
-                Plan: {mySubscription.subscription?.plan?.toUpperCase()} (₹{mySubscription.subscription?.monthlyCharge}/mo • {mySubscription.subscription?.diet || 'Veg'})
-              </span>
-              <button
-                onClick={() => {
-                  setPlanFormData({
-                    plan: mySubscription.subscription?.plan || 'full',
-                    diet: mySubscription.subscription?.diet || 'Vegetarian'
-                  });
-                  setIsPlanModalOpen(true);
-                }}
-                className="px-3 py-1 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold transition-all shadow-sm flex items-center gap-1"
-              >
-                <Edit3 className="w-3.5 h-3.5" />
-                Change Plan
-              </button>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            {['breakfast', 'lunch', 'dinner'].map((mKey) => {
-              const isAttending = mySubscription.todayAttendance?.[mKey];
-              const mealConfig = MEAL_CONFIG.find(m => m.id === mKey);
-              const isPassed = mealConfig ? isMealFinished(mealConfig) : false;
-
+      {/* Admin / Staff Live Kitchen Headcount */}
+      {!isTenant && headcount && (
+        <Card>
+          <CardHeader
+            title="Today's Kitchen Headcount"
+            subtitle="Estimated portions from active resident attendance"
+            icon={ChefHat}
+            actions={
+              <Badge tone="brand" dot={false}>
+                {headcount.totalSubscribers ?? 0} Active Subscribers
+              </Badge>
+            }
+          />
+          <div className="p-5 grid grid-cols-1 sm:grid-cols-3 gap-4">
+            {MEAL_CONFIG.filter((m) => m.id !== 'snacks').map((meal) => {
+              const Icon = meal.icon;
+              const count = headcount.headcount?.[meal.id] || 0;
+              const total = Math.max(1, headcount.totalSubscribers || 0);
+              const pct = Math.min(100, Math.round((count / total) * 100));
               return (
-                <div key={mKey} className={`p-3.5 rounded-xl bg-slate-900 border border-slate-800 flex items-center justify-between ${isPassed ? 'opacity-60' : ''}`}>
-                  <span className="text-xs font-bold text-slate-200 capitalize flex items-center gap-1.5">
-                    {mKey === 'breakfast' && <Sunrise className="w-4 h-4 text-amber-400" />}
-                    {mKey === 'lunch' && <Sun className="w-4 h-4 text-emerald-400" />}
-                    {mKey === 'dinner' && <Moon className="w-4 h-4 text-indigo-400" />}
-                    {mKey}
-                    {isPassed && <span className="text-[10px] text-slate-500 font-medium">(Ended)</span>}
-                  </span>
-
-                  <button
-                    disabled={isPassed}
-                    onClick={() => handleToggleAttendance(mKey)}
-                    className={`px-3 py-1 rounded-lg text-xs font-bold transition-all ${
-                      isPassed
-                        ? 'bg-slate-800 text-slate-500 cursor-not-allowed'
-                        : isAttending
-                        ? 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm'
-                        : 'bg-slate-800 text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    {isPassed ? 'Ended' : isAttending ? 'Attending' : 'Skipping'}
-                  </button>
+                <div key={meal.id} className="p-4 rounded-xl bg-surface-muted/60 border border-line space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-2 text-xs font-semibold text-ink-muted">
+                      <span className={`w-6 h-6 rounded-md inline-flex items-center justify-center ${meal.iconTone}`}>
+                        <Icon className="w-3.5 h-3.5" />
+                      </span>
+                      {meal.title}
+                    </span>
+                    <span className="text-[11px] text-ink-subtle tabular-nums">{meal.timeLabel}</span>
+                  </div>
+                  <div className="flex items-baseline justify-between">
+                    <p className="font-display text-2xl font-extrabold text-ink tabular-nums">
+                      {count}
+                      <span className="text-sm font-medium text-ink-subtle ml-1">/ {headcount.totalSubscribers ?? 0}</span>
+                    </p>
+                    <span className="text-[11px] font-semibold text-ink-muted tabular-nums">{pct}%</span>
+                  </div>
+                  <div className="h-1.5 rounded-full bg-surface overflow-hidden">
+                    <div className={`h-full rounded-full transition-all duration-500 ${meal.barTone}`} style={{ width: `${pct}%` }} />
+                  </div>
                 </div>
               );
             })}
           </div>
-        </div>
+        </Card>
       )}
 
-      {/* 7-Day Day Selector Tabs */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-2 scrollbar-none">
-        {DAYS.map((d) => (
-          <button
-            key={d}
-            onClick={() => setSelectedDay(d)}
-            className={`px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all ${
-              selectedDay.toLowerCase() === d.toLowerCase()
-                ? 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-md shadow-emerald-600/20'
-                : 'bg-slate-900 border border-slate-800 text-slate-400 hover:text-slate-200 hover:border-slate-700'
-            }`}
-          >
-            {d} {d.toLowerCase() === currentDayName.toLowerCase() && '• Today'}
-          </button>
-        ))}
+      {/* Tenant Subscription & Attendance */}
+      {isTenant && mySubscription && (
+        <Card className="p-5 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-bold text-ink flex items-center gap-2">
+                <ChefHat className="w-4 h-4 text-brand" />
+                My Dining Attendance Today
+              </h2>
+              <p className="text-xs text-ink-muted mt-0.5">
+                Skip meals in advance to help our kitchen avoid food waste.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge tone="success" dot={false}>
+                {mySubscription.subscription?.plan?.toUpperCase()} • {formatCurrency(mySubscription.subscription?.monthlyCharge || 0)}/mo • {mySubscription.subscription?.diet}
+              </Badge>
+              <Button
+                variant="secondary"
+                size="xs"
+                onClick={() => {
+                  setPlanFormData({
+                    plan: mySubscription.subscription?.plan || 'full',
+                    diet: mySubscription.subscription?.diet || 'Vegetarian',
+                  });
+                  setIsPlanModalOpen(true);
+                }}
+              >
+                <Edit3 className="w-3.5 h-3.5" />
+                Change Plan
+              </Button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {MEAL_CONFIG.filter((m) => m.id !== 'snacks').map((meal) => {
+              const Icon = meal.icon;
+              const isAttending = Boolean(mySubscription.todayAttendance?.[meal.id]);
+              const isPassed = currentMinutes >= meal.endMinutes;
+              const planDisabled = mySubscription.subscription?.plan === 'none' || (meal.id === 'lunch' && mySubscription.subscription?.plan === '2-meal');
+              return (
+                <div key={meal.id} className={`p-3.5 rounded-xl bg-surface-muted/60 border border-line flex items-center justify-between gap-3 ${isPassed || planDisabled ? 'opacity-60' : ''}`}>
+                  <div className="flex items-center gap-2.5">
+                    <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${meal.iconTone}`}>
+                      <Icon className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <p className="text-xs font-bold text-ink">{meal.title}</p>
+                      <p className="text-[10px] text-ink-subtle">
+                        {planDisabled ? 'Not in plan' : isPassed ? 'Ended' : meal.timeLabel}
+                      </p>
+                    </div>
+                  </div>
+                  <Button
+                    size="xs"
+                    variant={isAttending && !planDisabled ? 'success' : 'secondary'}
+                    disabled={isPassed || planDisabled}
+                    loading={togglingMeal === meal.id}
+                    onClick={() => handleToggleAttendance(meal.id, isAttending)}
+                  >
+                    {planDisabled ? 'N/A' : isPassed ? 'Ended' : isAttending ? 'Attending' : 'Skipping'}
+                  </Button>
+                </div>
+              );
+            })}
+          </div>
+        </Card>
+      )}
+
+      {/* Day Selector */}
+      <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none" role="tablist" aria-label="Day of week">
+        {DAYS.map((d) => {
+          const isActive = selectedDay.toLowerCase() === d.toLowerCase();
+          const isToday = d.toLowerCase() === currentDayName.toLowerCase();
+          return (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              key={d}
+              onClick={() => setSelectedDay(d)}
+              className={`px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap border transition-all ${
+                isActive
+                  ? 'bg-brand text-white border-brand shadow-sm'
+                  : 'bg-surface border-line text-ink-muted hover:text-ink hover:bg-surface-muted'
+              }`}
+            >
+              {d}{isToday ? ' · Today' : ''}
+            </button>
+          );
+        })}
       </div>
 
-      {/* 4 Meals Card Grid for Selected Day */}
-      {activeDayMenu && (() => {
-        const displayedMeals = isSelectedDayToday && !showFinishedMeals
-          ? MEAL_CONFIG.filter(meal => !isMealFinished(meal))
-          : MEAL_CONFIG;
-
-        const finishedCountToday = isSelectedDayToday 
-          ? MEAL_CONFIG.filter(meal => isMealFinished(meal)).length 
-          : 0;
-
-        return (
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <h3 className="text-lg font-bold text-slate-100">{activeDayMenu.day}'s Timetable</h3>
-                {isSelectedDayToday && (
-                  <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                    Live Today
-                  </span>
-                )}
-                {activeDayMenu.specialNote && (
-                  <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-violet-500/10 text-violet-300 border border-violet-500/20 flex items-center gap-1">
-                    <Sparkles className="w-3 h-3 text-violet-400" />
-                    {activeDayMenu.specialNote}
-                  </span>
-                )}
-              </div>
-
-              <div className="flex items-center gap-2">
-                {isSelectedDayToday && finishedCountToday > 0 && (
-                  <button
-                    onClick={() => setShowFinishedMeals(!showFinishedMeals)}
-                    className="text-xs text-slate-400 hover:text-slate-200 bg-slate-800/80 px-2.5 py-1.5 rounded-xl border border-slate-700 flex items-center gap-1.5 transition-colors"
-                    title="Toggle past completed meals"
-                  >
-                    {showFinishedMeals ? <EyeOff className="w-3.5 h-3.5 text-indigo-400" /> : <Eye className="w-3.5 h-3.5 text-indigo-400" />}
-                    <span>{showFinishedMeals ? 'Hide Finished Meals' : `${finishedCountToday} Ended Meal${finishedCountToday > 1 ? 's' : ''} Hidden`}</span>
-                  </button>
-                )}
-
-                {isAdmin && (
-                  <button
-                    onClick={() => openEditModal(activeDayMenu)}
-                    className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold flex items-center gap-1.5 border border-slate-700 transition-colors"
-                  >
-                    <Edit3 className="w-3.5 h-3.5 text-indigo-400" />
-                    Customize Menu
-                  </button>
-                )}
-              </div>
+      {/* Menu Cards */}
+      {loading && menu.length === 0 ? (
+        <CardGridSkeleton count={4} />
+      ) : !activeDayMenu ? (
+        <EmptyState
+          icon={UtensilsCrossed}
+          title="No weekly menu configured"
+          description={isAdmin ? 'Load a ready-to-edit 7-day starter menu for this PG in one click.' : 'Ask an administrator to publish the weekly mess timetable.'}
+          action={
+            isAdmin && (
+              <Button onClick={handleLoadTemplate} loading={submitting}>
+                <Sparkles className="w-4 h-4" />
+                Load Starter 7-Day Menu
+              </Button>
+            )
+          }
+        />
+      ) : (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="font-display text-lg font-extrabold text-ink">{activeDayMenu.day}&apos;s Menu</h2>
+              {isSelectedDayToday && <Badge tone="success" dot>Live Today</Badge>}
+              {activeDayMenu.specialNote && (
+                <Badge tone="brand" dot={false}>
+                  <Sparkles className="w-3 h-3" /> {activeDayMenu.specialNote}
+                </Badge>
+              )}
             </div>
 
-            {displayedMeals.length === 0 ? (
-              <div className="p-8 rounded-2xl bg-slate-900/80 border border-slate-800 text-center space-y-3">
-                <div className="w-12 h-12 rounded-full bg-emerald-500/10 text-emerald-400 flex items-center justify-center mx-auto">
-                  <CheckCircle2 className="w-6 h-6" />
-                </div>
-                <h4 className="text-base font-bold text-slate-100">All Today's Meals Have Ended</h4>
-                <p className="text-xs text-slate-400 max-w-md mx-auto">
-                  Breakfast, Lunch, Evening Snacks & Dinner services for today have completed.
-                </p>
-                <div className="pt-2 flex flex-wrap items-center justify-center gap-2">
-                  <button
-                    onClick={() => {
-                      const tomorrowIndex = (DAYS.indexOf(currentDayName) + 1) % DAYS.length;
-                      setSelectedDay(DAYS[tomorrowIndex]);
-                    }}
-                    className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-all shadow-md"
-                  >
-                    View Tomorrow's ({DAYS[(DAYS.indexOf(currentDayName) + 1) % DAYS.length]}) Menu →
-                  </button>
-                  <button
-                    onClick={() => setShowFinishedMeals(true)}
-                    className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold border border-slate-700 transition-colors"
-                  >
-                    Show Completed Meals
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                {displayedMeals.map((meal) => {
-                  const MealIcon = meal.icon;
-                  const isPast = isSelectedDayToday && isMealFinished(meal);
-                  const isServing = isSelectedDayToday && isMealOngoing(meal);
-                  const menuText = activeDayMenu[meal.field] || 'Special chef selection';
+            <div className="flex items-center gap-2">
+              {isSelectedDayToday && finishedCountToday > 0 && (
+                <Button variant="secondary" size="xs" onClick={() => setShowFinishedMeals((v) => !v)}>
+                  {showFinishedMeals ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  {showFinishedMeals ? 'Hide Ended' : `${finishedCountToday} Ended Hidden`}
+                </Button>
+              )}
+              {isAdmin && (
+                <Button variant="secondary" size="xs" onClick={() => openEditModal(activeDayMenu)}>
+                  <Edit3 className="w-3.5 h-3.5" />
+                  Edit Menu
+                </Button>
+              )}
+            </div>
+          </div>
 
-                  return (
-                    <div
-                      key={meal.id}
-                      className={`p-5 rounded-2xl bg-slate-900/80 border border-slate-800 ${meal.borderColor} transition-all space-y-3 shadow-md ${
-                        isPast ? 'opacity-50 grayscale-[40%]' : ''
-                      }`}
-                    >
-                      <div className="flex items-center justify-between">
-                        <div className={`p-2.5 rounded-xl border ${meal.iconBg}`}>
-                          <MealIcon className="w-5 h-5" />
-                        </div>
-                        <div className="text-right">
-                          <span className="text-[10px] text-slate-400 font-semibold block">{meal.timeLabel}</span>
-                          {isServing && (
-                            <span className="inline-flex items-center gap-1 text-[9px] font-bold uppercase tracking-wider text-emerald-400 bg-emerald-500/10 px-1.5 py-0.5 rounded-full border border-emerald-500/20 mt-0.5">
-                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span> Serving Now
-                            </span>
-                          )}
-                          {isPast && (
-                            <span className="text-[9px] font-bold uppercase tracking-wider text-slate-500 bg-slate-800/80 px-1.5 py-0.5 rounded-full mt-0.5 inline-block">
-                              Ended
-                            </span>
-                          )}
-                        </div>
+          {displayedMeals.length === 0 ? (
+            <EmptyState
+              icon={CheckCircle2}
+              title="All meals for today have ended"
+              description="Check tomorrow's timetable or toggle completed meals back into view."
+              action={
+                <div className="flex flex-wrap gap-2 justify-center">
+                  <Button onClick={() => setSelectedDay(DAYS[(DAYS.indexOf(currentDayName) + 1) % DAYS.length])}>
+                    View Tomorrow&apos;s Menu
+                  </Button>
+                  <Button variant="secondary" onClick={() => setShowFinishedMeals(true)}>
+                    Show Completed
+                  </Button>
+                </div>
+              }
+            />
+          ) : (
+            <div
+              className={
+                displayedMeals.length === 1
+                  ? 'grid grid-cols-1 max-w-md gap-4'
+                  : displayedMeals.length === 2
+                  ? 'grid grid-cols-1 sm:grid-cols-2 gap-4'
+                  : displayedMeals.length === 3
+                  ? 'grid grid-cols-1 sm:grid-cols-3 gap-4'
+                  : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4'
+              }
+            >
+              {displayedMeals.map((meal) => {
+                const Icon = meal.icon;
+                const isPast = isSelectedDayToday && currentMinutes >= meal.endMinutes;
+                const isServing = isSelectedDayToday && currentMinutes >= meal.startMinutes && currentMinutes < meal.endMinutes;
+                return (
+                  <Card key={meal.id} hover className={`p-5 space-y-3 ${isPast ? 'opacity-65' : ''}`}>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${meal.iconTone}`}>
+                        <Icon className="w-5 h-5" />
                       </div>
-                      <div>
-                        <h4 className="text-sm font-bold text-slate-200 uppercase tracking-wider">{meal.title}</h4>
-                        <p className="text-xs text-slate-300 mt-2 leading-relaxed whitespace-pre-line">{menuText}</p>
+                      <div className="text-right">
+                        <span className="text-[11px] font-medium text-ink-subtle block">{meal.timeLabel}</span>
+                        {isServing && <Badge tone="success" dot className="mt-1">Serving Now</Badge>}
+                        {isPast && <Badge tone="neutral" dot={false} className="mt-1">Ended</Badge>}
                       </div>
                     </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        );
-      })()}
-
-      {/* EDIT MENU MODAL (Admin) */}
-      {isEditModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 w-full max-w-lg rounded-2xl shadow-2xl overflow-hidden">
-            <div className="p-5 border-b border-slate-800 flex items-center justify-between">
-              <h3 className="text-lg font-bold text-slate-100 flex items-center gap-2">
-                <UtensilsCrossed className="w-5 h-5 text-emerald-400" />
-                Edit {editFormData.day} Menu
-              </h3>
-              <button onClick={() => setIsEditModalOpen(false)} className="p-1.5 rounded-lg text-slate-400 hover:text-slate-200">
-                <X className="w-5 h-5" />
-              </button>
+                    <div>
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-ink-subtle">{meal.title}</h3>
+                      <p className="text-sm text-ink mt-1.5 leading-relaxed whitespace-pre-line">
+                        {activeDayMenu[meal.field] || 'Chef selection'}
+                      </p>
+                    </div>
+                  </Card>
+                );
+              })}
             </div>
-
-            <form onSubmit={handleEditSubmit} className="p-6 space-y-4 max-h-[80vh] overflow-y-auto">
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">Breakfast Menu</label>
-                <input
-                  type="text"
-                  required
-                  value={editFormData.breakfast}
-                  onChange={(e) => setEditFormData({ ...editFormData, breakfast: e.target.value })}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-emerald-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">Lunch Menu</label>
-                <textarea
-                  rows={2}
-                  required
-                  value={editFormData.lunch}
-                  onChange={(e) => setEditFormData({ ...editFormData, lunch: e.target.value })}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-emerald-500"
-                ></textarea>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">Evening Snacks</label>
-                <input
-                  type="text"
-                  required
-                  value={editFormData.snacks}
-                  onChange={(e) => setEditFormData({ ...editFormData, snacks: e.target.value })}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-emerald-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">Dinner Menu</label>
-                <textarea
-                  rows={2}
-                  required
-                  value={editFormData.dinner}
-                  onChange={(e) => setEditFormData({ ...editFormData, dinner: e.target.value })}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-emerald-500"
-                ></textarea>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">Special Chef Note</label>
-                <input
-                  type="text"
-                  value={editFormData.specialNote}
-                  onChange={(e) => setEditFormData({ ...editFormData, specialNote: e.target.value })}
-                  placeholder="e.g. Special Sweet Dish / Paneer Night"
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-emerald-500"
-                />
-              </div>
-
-              <div className="pt-2 flex justify-end gap-3">
-                <button
-                  type="button"
-                  onClick={() => setIsEditModalOpen(false)}
-                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-300"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white transition-all disabled:opacity-50"
-                >
-                  {submitting ? 'Saving...' : 'Save Menu'}
-                </button>
-              </div>
-            </form>
-          </div>
+          )}
         </div>
       )}
 
-      {/* Change Meal Plan Modal (Tenant) */}
-      {isPlanModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 w-full max-w-md rounded-2xl shadow-2xl overflow-hidden">
-            <div className="p-5 border-b border-slate-800 flex items-center justify-between">
-              <h3 className="text-lg font-bold text-slate-100 flex items-center gap-2">
-                <UtensilsCrossed className="w-5 h-5 text-indigo-400" />
-                Update Meal Plan & Diet
-              </h3>
-              <button onClick={() => setIsPlanModalOpen(false)} className="p-1.5 rounded-lg text-slate-400 hover:text-slate-200">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
+      {/* Edit Menu Modal */}
+      <Modal
+        isOpen={isEditModalOpen}
+        onClose={() => setIsEditModalOpen(false)}
+        busy={submitting}
+        icon={UtensilsCrossed}
+        title={`Edit ${editFormData.day} Menu`}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setIsEditModalOpen(false)} disabled={submitting}>Cancel</Button>
+            <Button type="submit" form="mess-menu-form" loading={submitting}>Save Menu</Button>
+          </>
+        }
+      >
+        <form id="mess-menu-form" onSubmit={handleEditSubmit} className="space-y-4">
+          <FormField label="Breakfast" required>
+            <Input required value={editFormData.breakfast} onChange={(e) => setEditFormData({ ...editFormData, breakfast: e.target.value })} />
+          </FormField>
+          <FormField label="Lunch" required>
+            <Textarea required rows={2} value={editFormData.lunch} onChange={(e) => setEditFormData({ ...editFormData, lunch: e.target.value })} />
+          </FormField>
+          <FormField label="Evening Snacks" required>
+            <Input required value={editFormData.snacks} onChange={(e) => setEditFormData({ ...editFormData, snacks: e.target.value })} />
+          </FormField>
+          <FormField label="Dinner" required>
+            <Textarea required rows={2} value={editFormData.dinner} onChange={(e) => setEditFormData({ ...editFormData, dinner: e.target.value })} />
+          </FormField>
+          <FormField label="Special Chef Note" hint="Optional highlight badge shown on the menu">
+            <Input value={editFormData.specialNote} onChange={(e) => setEditFormData({ ...editFormData, specialNote: e.target.value })} placeholder="e.g. Paneer Special Night" />
+          </FormField>
+        </form>
+      </Modal>
 
-            <form onSubmit={handlePlanSubmit} className="p-6 space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-2">Select Subscription Plan</label>
-                <div className="space-y-2">
-                  {[
-                    { id: 'full', name: 'Full Meal Plan', desc: 'Breakfast, Lunch & Dinner', price: '₹3,500 / mo' },
-                    { id: '2-meal', name: '2-Meal Plan', desc: 'Breakfast & Dinner only', price: '₹2,800 / mo' },
-                    { id: 'none', name: 'No Mess (Opt-out)', desc: 'Zero meal charges included', price: '₹0 / mo' }
-                  ].map((p) => (
-                    <label
-                      key={p.id}
-                      className={`flex items-center justify-between p-3.5 rounded-xl border cursor-pointer transition-all ${
-                        planFormData.plan === p.id
-                          ? 'bg-indigo-500/10 border-indigo-500/40 text-slate-100'
-                          : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700'
-                      }`}
-                    >
-                      <div className="flex items-center gap-3">
-                        <input
-                          type="radio"
-                          name="mealPlan"
-                          value={p.id}
-                          checked={planFormData.plan === p.id}
-                          onChange={(e) => setPlanFormData({ ...planFormData, plan: e.target.value })}
-                          className="text-indigo-600 focus:ring-indigo-500"
-                        />
-                        <div>
-                          <span className="text-xs font-bold text-slate-200 block">{p.name}</span>
-                          <span className="text-[11px] text-slate-500 block">{p.desc}</span>
-                        </div>
-                      </div>
-                      <span className="text-xs font-bold text-indigo-400">{p.price}</span>
-                    </label>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">Diet Preference</label>
-                <select
-                  value={planFormData.diet}
-                  onChange={(e) => setPlanFormData({ ...planFormData, diet: e.target.value })}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-indigo-500"
+      {/* Change Meal Plan Modal */}
+      <Modal
+        isOpen={isPlanModalOpen}
+        onClose={() => setIsPlanModalOpen(false)}
+        busy={planSubmitting}
+        icon={ChefHat}
+        title="Update Meal Plan & Diet"
+        size="sm"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setIsPlanModalOpen(false)} disabled={planSubmitting}>Cancel</Button>
+            <Button type="submit" form="mess-plan-form" loading={planSubmitting}>Update Plan</Button>
+          </>
+        }
+      >
+        <form id="mess-plan-form" onSubmit={handlePlanSubmit} className="space-y-4">
+          <div className="space-y-2" role="radiogroup" aria-label="Meal subscription plan">
+            {[
+              { id: 'full', name: 'Full Meal Plan', desc: 'Breakfast, Lunch & Dinner', price: '₹3,500/mo' },
+              { id: '2-meal', name: '2-Meal Plan', desc: 'Breakfast & Dinner only', price: '₹2,800/mo' },
+              { id: 'none', name: 'No Mess (Opt-out)', desc: 'Zero meal charges', price: '₹0/mo' },
+            ].map((p) => {
+              const checked = planFormData.plan === p.id;
+              return (
+                <label
+                  key={p.id}
+                  className={`flex items-center justify-between p-3.5 rounded-xl border cursor-pointer transition-all ${
+                    checked ? 'bg-brand-soft border-brand/40' : 'bg-surface border-line hover:border-line-strong'
+                  }`}
                 >
-                  <option value="Vegetarian">Vegetarian (Pure Veg)</option>
-                  <option value="Non-Vegetarian">Non-Vegetarian</option>
-                  <option value="Eggetarian">Eggetarian</option>
-                  <option value="Jain">Jain (No Onion / Garlic)</option>
-                </select>
-              </div>
-
-              <div className="pt-2 flex justify-end gap-3">
-                <button
-                  type="button"
-                  onClick={() => setIsPlanModalOpen(false)}
-                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-300"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={planSubmitting}
-                  className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-bold text-white transition-all disabled:opacity-50"
-                >
-                  {planSubmitting ? 'Saving...' : 'Update Plan'}
-                </button>
-              </div>
-            </form>
+                  <div className="flex items-center gap-3">
+                    <input
+                      type="radio"
+                      name="mealPlan"
+                      value={p.id}
+                      checked={checked}
+                      onChange={(e) => setPlanFormData({ ...planFormData, plan: e.target.value })}
+                      className="accent-teal-700"
+                    />
+                    <div>
+                      <span className="text-xs font-bold text-ink block">{p.name}</span>
+                      <span className="text-[11px] text-ink-subtle block">{p.desc}</span>
+                    </div>
+                  </div>
+                  <span className="text-xs font-bold text-brand tabular-nums">{p.price}</span>
+                </label>
+              );
+            })}
           </div>
-        </div>
-      )}
+
+          <FormField label="Diet Preference">
+            <Select value={planFormData.diet} onChange={(e) => setPlanFormData({ ...planFormData, diet: e.target.value })}>
+              <option value="Vegetarian">Vegetarian (Pure Veg)</option>
+              <option value="Non-Vegetarian">Non-Vegetarian</option>
+              <option value="Eggetarian">Eggetarian</option>
+              <option value="Jain">Jain (No Onion / Garlic)</option>
+            </Select>
+          </FormField>
+        </form>
+      </Modal>
     </div>
   );
 };

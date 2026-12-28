@@ -1,5 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import mongoose from 'mongoose';
+import { isValidObjectId } from '../src/utils/sanitize.js';
 import {
   registerSchema,
   loginSchema,
@@ -7,12 +9,16 @@ import {
   createRoomSchema,
   updateRoomSchema,
   onboardTenantSchema,
+  updateTenantSchema,
   createInvoiceSchema,
   submitPaymentProofSchema,
   reviewPaymentProofSchema,
   createExpenseSchema,
   createComplaintSchema,
   assignComplaintSchema,
+  updateComplaintPrioritySchema,
+  updateSettingsSchema,
+  updateProfileSchema,
   changePasswordSchema,
   createNoticeSchema,
   checkinVisitorSchema,
@@ -22,20 +28,31 @@ import {
 
 describe('Validation Schemas (Zod)', () => {
   describe('Auth Validation', () => {
-    it('should validate valid registration payload', () => {
+    it('should validate valid registration payload with PG code', () => {
       const valid = {
+        pgCode: 'STAY01',
         name: 'Rahul Sharma',
         email: 'rahul@test.com',
         password: 'Password@123',
         phone: '+91 9876543210'
       };
       const result = registerSchema.parse(valid);
+      assert.equal(result.pgCode, 'STAY01');
       assert.equal(result.email, 'rahul@test.com');
       assert.equal(result.name, 'Rahul Sharma');
     });
 
+    it('should reject registration without a valid PG code', () => {
+      assert.throws(() => registerSchema.parse({
+        name: 'Rahul Sharma',
+        email: 'rahul@test.com',
+        password: 'Password@123'
+      }));
+    });
+
     it('should reject registration with invalid email', () => {
       const invalid = {
+        pgCode: 'STAY01',
         name: 'Rahul Sharma',
         email: 'not-an-email',
         password: 'Password@123'
@@ -45,6 +62,7 @@ describe('Validation Schemas (Zod)', () => {
 
     it('should reject registration with short password (< 6 chars)', () => {
       const invalid = {
+        pgCode: 'STAY01',
         name: 'Rahul Sharma',
         email: 'rahul@test.com',
         password: '123'
@@ -52,10 +70,16 @@ describe('Validation Schemas (Zod)', () => {
       assert.throws(() => registerSchema.parse(invalid));
     });
 
-    it('should validate login credentials', () => {
+    it('should validate login credentials with email, PG code, or Member ID', () => {
       const valid = { email: 'admin@pg.com', password: 'Password@123' };
       const result = loginSchema.parse(valid);
       assert.equal(result.email, 'admin@pg.com');
+
+      const withCode = loginSchema.parse({ identifier: 'rahul@pg.com', pgCode: 'LEAF02', password: 'Password@123' });
+      assert.equal(withCode.pgCode, 'LEAF02');
+
+      const withMemberId = loginSchema.parse({ identifier: 'STAY01-T003', password: 'Password@123' });
+      assert.equal(withMemberId.identifier, 'STAY01-T003');
     });
 
     it('should reject privileged user creation with invalid role', () => {
@@ -276,6 +300,8 @@ describe('Validation Schemas (Zod)', () => {
     it('should accept valid 24-character hex MongoDB ObjectId', () => {
       const validId = '66c1a0010000000000000001';
       assert.doesNotThrow(() => zObjectId.parse(validId));
+      assert.equal(isValidObjectId(validId), true);
+      assert.equal(isValidObjectId(new mongoose.Types.ObjectId(validId)), true);
     });
 
     it('should reject fake prefixed IDs like usr_123 or mem_456', () => {
@@ -309,6 +335,69 @@ describe('Validation Schemas (Zod)', () => {
     it('should reject empty AI message', () => {
       const invalid = { message: '' };
       assert.throws(() => aiChatSchema.parse(invalid));
+    });
+
+    it('should reject AI message exceeding 2000 characters', () => {
+      const invalid = { message: 'a'.repeat(2001) };
+      assert.throws(() => aiChatSchema.parse(invalid));
+    });
+  });
+
+  describe('Security Hardening Schemas', () => {
+    it('should block direct checked-out or active status in updateTenantSchema', () => {
+      assert.equal(updateTenantSchema.parse({ status: 'notice-period' }).status, 'notice-period');
+      assert.throws(() => updateTenantSchema.parse({ status: 'checked-out' }));
+      assert.throws(() => updateTenantSchema.parse({ status: 'active' }));
+    });
+
+    it('should reject javascript: URI in submitPaymentProofSchema screenshotUrl', () => {
+      assert.throws(() =>
+        submitPaymentProofSchema.parse({
+          paymentMode: 'UPI',
+          transactionId: 'UTR123456',
+          screenshotUrl: 'javascript:alert(1)'
+        })
+      );
+    });
+
+    it('should validate updateSettingsSchema, updateProfileSchema, and updateComplaintPrioritySchema', () => {
+      assert.equal(updateSettingsSchema.parse({ hostelName: 'Greenwood PG', dueDayOfMonth: 5, gateClosingTime: '22:30' }).dueDayOfMonth, 5);
+      assert.throws(() => updateSettingsSchema.parse({ dueDayOfMonth: 31 }));
+      assert.throws(() => updateSettingsSchema.parse({ unknownPhantomField: true }));
+      assert.throws(() => updateSettingsSchema.parse({ generalRules: [12345] }));
+
+      assert.equal(updateProfileSchema.parse({ name: 'Amit Patel', phone: '9876543210' }).name, 'Amit Patel');
+      assert.equal(updateProfileSchema.parse({ phone: '' }).phone, '');
+      assert.throws(() => updateProfileSchema.parse({ name: 12345 }));
+
+      assert.equal(updateComplaintPrioritySchema.parse({ priority: 'urgent' }).priority, 'urgent');
+      assert.throws(() => updateComplaintPrioritySchema.parse({ priority: 'critical' }));
+    });
+
+    it('should enforce strict calendar dates, password caps, and safe complaint attachments', () => {
+      assert.throws(() => createComplaintSchema.parse({
+        title: 'Bad image',
+        description: 'Testing script URI rejection',
+        attachments: ['javascript:alert(1)']
+      }));
+      assert.throws(() => registerSchema.parse({
+        name: 'Long Pass',
+        email: 'long@test.com',
+        password: 'a'.repeat(73)
+      }));
+      assert.throws(() => changePasswordSchema.parse({
+        currentPassword: 'Password@123',
+        newPassword: 'Password@123'
+      }));
+      assert.throws(() => createUserSchema.parse({
+        name: 'Orphan Tenant',
+        email: 'orphan@test.com',
+        role: 'tenant'
+      }));
+      assert.throws(() => createNoticeSchema.parse({
+        title: '   ',
+        content: 'Valid notice content'
+      }));
     });
   });
 });

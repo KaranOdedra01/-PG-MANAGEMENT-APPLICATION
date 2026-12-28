@@ -1,6 +1,13 @@
+import { withTransaction } from '../utils/transaction.js';
 import Room from '../models/Room.js';
+import Tenant from '../models/Tenant.js';
+import User from '../models/User.js';
+import Complaint from '../models/Complaint.js';
+import Visitor from '../models/Visitor.js';
 import { logActivity } from '../utils/activityLogger.js';
 import { escapeRegex, isValidObjectId, handleControllerError } from '../utils/sanitize.js';
+
+const bedLabel = (index) => index <= 26 ? `Bed ${String.fromCharCode(64 + index)}` : `Bed ${index}`;
 
 // @desc    Get all rooms with search & filters
 // @route   GET /api/rooms
@@ -8,18 +15,28 @@ import { escapeRegex, isValidObjectId, handleControllerError } from '../utils/sa
 export const getRooms = async (req, res) => {
   try {
     const { floor, status, type, search } = req.query;
-    const query = {};
+    const query = { pgId: req.pgId };
 
-    if (floor) {
-      query.floor = Number(floor);
+    if (floor !== undefined && floor !== '') {
+      const floorNum = Number(floor);
+      if (!Number.isInteger(floorNum) || floorNum < 0) {
+        return res.status(400).json({ success: false, message: 'Floor must be a non-negative integer' });
+      }
+      query.floor = floorNum;
     }
     if (status && status !== 'all') {
+      if (typeof status !== 'string' || !['available', 'occupied', 'maintenance'].includes(status)) {
+        return res.status(400).json({ success: false, message: 'Invalid room status filter' });
+      }
       query.status = status;
     }
     if (type && type !== 'all') {
+      if (typeof type !== 'string' || !['single', 'double', 'triple', 'dormitory'].includes(type)) {
+        return res.status(400).json({ success: false, message: 'Invalid room type filter' });
+      }
       query.type = type;
     }
-    if (search) {
+    if (search && typeof search === 'string') {
       query.roomNumber = { $regex: escapeRegex(search), $options: 'i' };
     }
 
@@ -51,7 +68,7 @@ export const getRoomById = async (req, res) => {
 
     // Privacy Guard: Tenants cannot see contact info (email/phone) of other tenants
     const tenantSelect = req.user.role === 'tenant' ? 'name avatar' : 'name email phone avatar';
-    const room = await Room.findById(id).populate('tenants', tenantSelect);
+    const room = await Room.findOne({ _id: id, pgId: req.pgId }).populate('tenants', tenantSelect);
 
     if (!room) {
       return res.status(404).json({ success: false, message: 'Room not found' });
@@ -74,11 +91,11 @@ export const createRoom = async (req, res) => {
     const { roomNumber, floor, type, capacity, rent, amenities = [] } = req.body;
     const normalizedRoomNumber = roomNumber.trim().toUpperCase();
 
-    const exists = await Room.findOne({ roomNumber: normalizedRoomNumber });
+    const exists = await Room.findOne({ pgId: req.pgId, roomNumber: normalizedRoomNumber });
     if (exists) {
       return res.status(400).json({ 
         success: false, 
-        message: `Room number ${normalizedRoomNumber} already exists` 
+        message: `Room number ${normalizedRoomNumber} already exists in this PG` 
       });
     }
 
@@ -86,15 +103,15 @@ export const createRoom = async (req, res) => {
     const beds = [];
     const capacityNum = Number(capacity);
     for (let i = 1; i <= capacityNum; i++) {
-      const char = String.fromCharCode(64 + i); // 'A', 'B', 'C'...
       beds.push({
-        bedNumber: `Bed ${char}`,
+        bedNumber: bedLabel(i),
         isOccupied: false,
         tenantId: null
       });
     }
 
     const room = await Room.create({
+      pgId: req.pgId,
       roomNumber: normalizedRoomNumber,
       floor: Number(floor),
       type,
@@ -121,7 +138,7 @@ export const createRoom = async (req, res) => {
       data: room
     });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return handleControllerError(res, error, 'Failed to create room');
   }
 };
 
@@ -137,20 +154,22 @@ export const updateRoom = async (req, res) => {
 
     const { roomNumber, floor, type, capacity, rent, status, amenities } = req.body;
 
-    const room = await Room.findById(id);
+    const room = await Room.findOne({ _id: id, pgId: req.pgId });
     if (!room) {
       return res.status(404).json({ success: false, message: 'Room not found' });
     }
 
+    const previousNumber = room.roomNumber;
     if (roomNumber && roomNumber.trim().toUpperCase() !== room.roomNumber) {
-      const exists = await Room.findOne({ roomNumber: roomNumber.trim().toUpperCase() });
+      const nextRoomNumber = roomNumber.trim().toUpperCase();
+      const exists = await Room.findOne({ pgId: req.pgId, roomNumber: nextRoomNumber });
       if (exists) {
         return res.status(400).json({ 
           success: false, 
           message: `Room number ${roomNumber} is already in use` 
         });
       }
-      room.roomNumber = roomNumber.trim().toUpperCase();
+      room.roomNumber = nextRoomNumber;
     }
 
     if (floor !== undefined) room.floor = Number(floor);
@@ -185,10 +204,10 @@ export const updateRoom = async (req, res) => {
 
         if (newCapacity > room.beds.length) {
           const existingLabels = new Set(room.beds.map(b => b.bedNumber));
-          let charCode = 65; // 'A'
+          let idx = 1;
           while (room.beds.length < newCapacity) {
-            const candidate = `Bed ${String.fromCharCode(charCode)}`;
-            charCode++;
+            const candidate = bedLabel(idx);
+            idx++;
             if (!existingLabels.has(candidate)) {
               room.beds.push({
                 bedNumber: candidate,
@@ -210,7 +229,27 @@ export const updateRoom = async (req, res) => {
       }
     }
 
-    await room.save();
+    if (room.roomNumber !== previousNumber) {
+      await withTransaction(async session => {
+        await room.save({ session });
+        await Tenant.updateMany(
+          { pgId: req.pgId, roomId: id, isActive: true, status: { $in: ['active', 'notice-period'] } },
+          { roomNumber: room.roomNumber },
+          { session }
+        );
+        await User.updateMany({ pgId: req.pgId, roomId: id }, { roomNumber: room.roomNumber }, { session });
+        await Complaint.updateMany(
+          { pgId: req.pgId, roomNumber: previousNumber, status: { $nin: ['resolved', 'closed'] } },
+          { roomNumber: room.roomNumber },
+          { session }
+        );
+        await Visitor.updateMany(
+          { pgId: req.pgId, roomNumber: previousNumber, status: 'inside' },
+          { roomNumber: room.roomNumber },
+          { session }
+        );
+      });
+    } else await room.save();
 
     await logActivity({
       user: req.user,
@@ -242,7 +281,7 @@ export const toggleRoomStatus = async (req, res) => {
 
     const { status } = req.body;
 
-    const room = await Room.findById(id);
+    const room = await Room.findOne({ _id: id, pgId: req.pgId });
     if (!room) {
       return res.status(404).json({ success: false, message: 'Room not found' });
     }
@@ -262,12 +301,12 @@ export const toggleRoomStatus = async (req, res) => {
       action: 'TOGGLE_ROOM_STATUS',
       entity: 'Room',
       entityId: room._id,
-      description: `Changed Room ${room.roomNumber} status to ${status}`
+      description: `Changed Room ${room.roomNumber} status to ${room.status}`
     });
 
     return res.json({
       success: true,
-      message: `Room ${room.roomNumber} status set to ${status}`,
+      message: `Room ${room.roomNumber} status set to ${room.status}`,
       data: room
     });
   } catch (error) {
@@ -285,20 +324,32 @@ export const deleteRoom = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Room not found' });
     }
 
-    const room = await Room.findById(id);
-
-    if (!room) {
+    const existing = await Room.findOne({ _id: id, pgId: req.pgId }).select('roomNumber occupiedBeds tenants');
+    if (!existing) {
       return res.status(404).json({ success: false, message: 'Room not found' });
     }
 
-    if (room.occupiedBeds > 0 || (room.tenants && room.tenants.length > 0)) {
-      return res.status(400).json({
+    const activeVisitor = await Visitor.exists({ pgId: req.pgId, roomNumber: existing.roomNumber, status: 'inside' });
+    if (activeVisitor) {
+      return res.status(409).json({
+        success: false,
+        message: 'Cannot delete a room while a visitor is currently checked in to it.'
+      });
+    }
+
+    const room = await Room.findOneAndDelete({
+      _id: id,
+      pgId: req.pgId,
+      occupiedBeds: 0,
+      tenants: { $size: 0 }
+    });
+
+    if (!room) {
+      return res.status(409).json({
         success: false,
         message: 'Cannot delete an occupied room! Please checkout or reallocate tenants first.'
       });
     }
-
-    await room.deleteOne();
 
     await logActivity({
       user: req.user,

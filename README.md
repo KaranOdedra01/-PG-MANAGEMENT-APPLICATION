@@ -1,182 +1,123 @@
-# 🏠 PG Management System (Full-Stack MERN + Gemini AI)
+# StayDesk — Smart PG & Co-Living OS (MERN + Gemini AI)
 
-A modern, production-grade, full-stack web application designed to automate and streamline daily operations for PG (Paying Guest) and Hostel accommodations. Built with **React 19**, **Vite**, **Tailwind CSS**, **Node.js**, **Express.js**, **MongoDB (Mongoose)**, **Zod Validation**, and integrated with **Google Gemini AI**.
-
----
-
-## 🚀 Features & Modules
-
-- **📊 Dashboard & Real-Time Analytics**: Live overview of occupancy rates, revenue collected, pending dues, recent complaints, room type breakdowns, and real-time audit activity feed.
-- **🛏️ Room & Bed Consistency**: Strict beds subdocument single source of truth, capacity limits, individual bed allocations, automatic occupancy status tracking (`available`, `occupied`, `maintenance`), amenities, and pricing.
-- **👥 Tenant Lifecycle & KYC**: Tenant onboarding with transactional bed reservation, temporary password generation with `mustChangePassword` enforcement, KYC proof details, emergency contacts, and soft-delete/deactivation.
-- **💳 Invoices & Billing**: Server-side rent calculation (`baseRent + electricity + maintenance + mess + lateFee - discount = totalAmount`), payment recording semantics (UPI, Bank Transfer, Cash, Card), automated monthly billing, and instant PDF invoice downloads.
-- **💰 Expense Tracking**: Categorized operating expenses (Electricity, Water, Maintenance, Wi-Fi, Staff Salaries, Groceries) with P&L financial summaries powered by MongoDB aggregations.
-- **🛠️ Complaint & Maintenance Hub**: Tenant issue reporting with categories (Plumbing, Electrical, Cleanliness, Internet, Security), priority tags, verified staff assignment, resolution notes, and validated state machine lifecycle (`open` ➔ `assigned` ➔ `in-progress` ➔ `waiting-for-parts` ➔ `resolved` ➔ `closed`).
-- **📢 Notice Board**: Targeted announcements to tenants, staff, or all residents with priority and pinning support.
-- **🍲 Mess & Meal Management**: 7-day weekly menu timetables, date-specific meal attendance tracking (`MealAttendance`), live kitchen headcount without cross-day leakage, and meal plan subscriptions (`full`, `2-meal`, `none`).
-- **🚪 Visitor Logging**: Gatekeeper log for visitor check-ins with authoritative room and active host tenant verification, purpose of visit, vehicle numbers, late-night detection, and check-out logs.
-- **📈 Reports & Analytics**: MongoDB aggregation-powered executive summaries (`$group`, `$sum`, `$project`), financial P&L statements, occupancy audits, and PDF downloads.
-- **🤖 Gemini AI Smart Assistant**: Dynamic hostel policy database integration (`PGSettings`), role-based intent retrieval, untrusted history sanitization, auto complaint classification, and rent reminder generation.
-- **🔒 Security & Resilience**: Strict CORS allowlist, centralized environment validator with fail-fast startup, rate limiters, helmet headers, and bcrypt hashing.
+A full-stack PG (Paying Guest) and co-living operations platform built with **React 19**, **Vite 8**, **Tailwind CSS 3**, **Recharts**, **Node.js**, **Express.js 4**, **MongoDB (Mongoose 8 replica-set transactions)**, **Zod v3**, and optional **Google Gemini AI**.
 
 ---
 
-## 🛠️ Tech Stack
+## Features
+
+- **Dashboard & Analytics**: Bento KPI grid, Recharts occupancy donut & revenue-vs-expense charts, quick actions, capped activity timeline, and tailored Admin, Staff, and Tenant views.
+- **Rooms & Beds**: Floor-grouped inventory (`0..N`), `beds` subdocument as the single source of truth, automatic `available`/`occupied` transitions, manual `maintenance` guard, and cascading room renames.
+- **Tenants & KYC**: Transactional onboarding/checkout (`withTransaction`), notice-period workflow, masked `idProofNumber` for staff, local initials avatars, slide-over details, and server-generated CSPRNG temp passwords with `mustChangePassword`.
+- **Rent Ledger & Invoices**: Integer-paise `paidPaise` ledger (`payments[]`), admin-only manual payment & payment-proof approvals (self-approval blocked), cross-invoice UTR uniqueness checks, separated Charges vs Payments PDF receipts, UPI deep links (configured via Settings), and base64 proof screenshots excluded from list queries and validated by image magic bytes.
+- **Expenses & Reports**: Timezone-aware (`PG_TIMEZONE`, default `Asia/Kolkata`) month boundaries, interactive Recharts category/monthly P&L breakdowns, capped financial queries, PDF report exports, and formula-injection-safe CSV exports.
+- **Complaints & My Tasks**: Validated 6-status lifecycle (`open` → `assigned` → `in-progress` → `waiting-for-parts` → `resolved` → `closed`), numeric `priorityRank` sorting, optional cost tracking, and tenant confirm/reopen flows.
+- **Notice Board, Mess & Visitors**: Audience-targeted announcements (`readCount` safe for tenants), 7-day mess menu with plan-aware attendance defaults & live headcount (admin/staff only), and gate visitor register with `PG_TIMEZONE`-aware late-night flags.
+- **Notifications & Outbox**: Durable transactional outbox (`server/src/models/Outbox.js`) with lease locks, exponential backoff, dead-letter cap (10 attempts), background retry worker, and server-side paginated Notification inbox synced across the navbar.
+- **Settings & Access Control**: Strict Zod `.strict()` settings covering property identity, UPI & billing defaults, 24h gate/visiting/silent hours, WiFi, emergency directory, and house rules.
+
+---
+
+## Tech Stack
 
 | Layer | Technologies |
-|---|---|
-| **Frontend** | React 19, Vite 8, Tailwind CSS, Lucide Icons, Axios, React Router DOM 7, jsPDF, jspdf-autotable |
-| **Backend** | Node.js (v18+), Express.js 4, Mongoose 8, JWT, bcryptjs, Helmet, Express Rate Limit, Morgan |
-| **Database** | MongoDB / MongoDB Atlas (Single Source of Truth — No in-memory mock arrays) |
-| **Validation** | Zod v3 (Strict request validation middleware) |
-| **AI Integration** | Google Gemini API (`@google/generative-ai`) |
-| **Testing** | Node.js Native Test Runner (`node:test`), `node:assert`, Supertest |
+| --- | --- |
+| **Frontend** | React 19, Vite 8, Tailwind CSS 3 (StayDesk semantic CSS tokens, light/dark mode), Recharts, Lucide Icons, Axios, React Router DOM 7, jsPDF, jspdf-autotable |
+| **Backend** | Node.js 18+, Express 4, Mongoose 8, JWT, bcryptjs, Helmet, Express Rate Limit, Morgan |
+| **Database** | MongoDB Replica Set (required for multi-document transactions & outbox) |
+| **Validation** | Zod v3 (`.strict()` payloads, ID params, calendar date & safe image checks) |
+| **AI** | Optional Google Gemini (`@google/generative-ai`) with `REMOTE_AI_ENABLED` gate and local account-query privacy boundary |
+| **Testing** | Node Native Test Runner (`node:test`), Supertest, `mongodb-memory-server-core`, Playwright (browser smoke + PDF/CSV exports) |
 
 ---
 
-## 📁 Project Structure
+## Project Structure
 
 ```text
 pg-management-system/
-├── client/                     # React 19 Frontend (Vite + Tailwind CSS)
-│   ├── public/                 # Static assets & icons
+├── api/index.js                  # Vercel serverless entrypoint (imports server/src/server.js)
+├── client/                       # React 19 + Vite + Tailwind StayDesk frontend
+│   └── src/
+│       ├── api/                  # Axios client & pagination helpers
+│       ├── components/           # App shell (Layout, Sidebar, Navbar) & ui/ primitives
+│       ├── config/brand.js       # StayDesk brand & en-IN / PG_TIMEZONE formatters
+│       ├── context/              # Auth, Theme, Settings, Toast, Notifications
+│       ├── features/             # Decomposed modules (invoices/, tenants/, complaints/)
+│       ├── pages/                # 19 route views
+│       └── utils/                # cn, CSV formula-safe export
+├── server/                       # Express API & MongoDB layer
 │   ├── src/
-│   │   ├── api/                # Axios instance & interceptors
-│   │   ├── components/         # Layout, Navbar, Sidebar, ProtectedRoute
-│   │   ├── context/            # AuthContext (JWT & user state)
-│   │   ├── pages/              # 12 Functional Modules (Dashboard, Rooms, Tenants, etc.)
-│   │   ├── App.jsx             # React Router configuration
-│   │   └── main.jsx            # Entry point
-│   ├── package.json
-│   ├── tailwind.config.js
-│   └── vite.config.js
-│
-├── server/                     # Express Backend API
-│   ├── src/
-│   │   ├── config/             # Database connection & Centralized env validation (env.js, db.js)
-│   │   ├── controllers/        # Pure MongoDB controllers (Auth, Rooms, Tenants, AI, Reports, etc.)
-│   │   ├── middleware/         # JWT protect, role authorize, Zod validate
-│   │   ├── models/             # Mongoose schemas (User, Room, Tenant, Invoice, Mess, PGSettings, etc.)
-│   │   ├── routes/             # RESTful API routes
-│   │   ├── utils/              # Database seeder (seed.js), Activity logger, Transactions (transaction.js)
-│   │   ├── validators/         # Zod schemas for all request payloads
-│   │   └── server.js           # Express app, CORS allowlist, rate limiting, fail-fast startup
-│   ├── tests/                  # Automated unit, security, and integration tests (50 tests)
-│   ├── .env.example            # Environment variables template
-│   └── package.json
-│
-├── README.md                   # Project documentation
-├── SRS.md                      # Software Requirements Specification
-├── package.json                # Root package scripts
-└── .gitignore
+│   │   ├── config/               # env.js, db.js
+│   │   ├── controllers/          # 14 domain controllers
+│   │   ├── middleware/           # authMiddleware.js, validate.js
+│   │   ├── models/               # 13 Mongoose schemas (incl. Outbox.js)
+│   │   ├── routes/               # 14 REST routers
+│   │   ├── utils/                # billing, outbox, storage, reconcile, readiness, seed, sanitize
+│   │   └── validators/           # Zod schemas
+│   ├── backup-windows.js         # DPAPI-encrypted v2 gzip+SHA-256 backup tool (reads v1 & v2)
+│   ├── prepare-db.js             # Pre-cutover DB readiness & migration check
+│   ├── check-records.js          # Read-only reconciliation CLI
+│   └── tests/                    # Unit, security, validation & Phase 4 hardening suites
+├── release-check.mjs             # Readiness, isolation, uniqueness & outage checks
+├── system-check.mjs              # End-to-end API, concurrency & Playwright browser checks
+└── verify-backup.mjs             # Isolated restore + reconciliation verification
 ```
 
----
-
-## ⚙️ Getting Started
-
-### 1. Prerequisites
-- **Node.js** (v18 or higher)
-- **MongoDB** (Local Community Server on `127.0.0.1:27017` or a free [MongoDB Atlas](https://www.mongodb.com/cloud/atlas) URI)
-- **Google Gemini API Key** (Optional, from [Google AI Studio](https://aistudio.google.com/))
+> **Dual-Manifest Deployment Note**: Root `package.json` intentionally mirrors `server/package.json` runtime dependencies because Vercel installs at the repo root (`npm ci --omit=dev` for `api/index.js`) while Render installs inside `server/` (`rootDir: server`). `server/tests/phase4_hardening.test.js` automatically verifies version parity between both manifests.
 
 ---
 
-### 2. Installation
+## Getting Started
 
-1. **Clone the repository:**
+1. **Install dependencies** (frontend, backend, and root tooling):
    ```bash
-   git clone https://github.com/KaranOdedra01/-PG-MANAGEMENT-APPLICATION.git
-   cd -PG-MANAGEMENT-APPLICATION
-   ```
-
-2. **Install Backend Dependencies:**
-   ```bash
-   cd server
    npm install
+   npm --prefix server install
+   npm --prefix client install
    ```
-
-3. **Install Frontend Dependencies:**
+2. **Configure environment**: copy `server/.env.example` to `server/.env` and set `MONGO_URI` (replica set required for transactions) and a 32+ char `JWT_SECRET`.
+   - `PG_TIMEZONE` defaults to `Asia/Kolkata`.
+   - `REMOTE_AI_ENABLED=false` keeps AI queries strictly local until you supply `GEMINI_API_KEY` and opt in.
+   - `PAYMENT_PROOF_STORAGE=inline` (default, MongoDB, stripped from list APIs) or `local` (writes content-addressed files outside webroot under `PAYMENT_PROOF_DIR`).
+3. **Seed local demo data** (refuses hosted/production and non-local URIs unless `ALLOW_DESTRUCTIVE_SEED=true`):
    ```bash
-   cd ../client
-   npm install
+   npm run seed
+   ```
+4. **Start dev servers**:
+   ```bash
+   npm run server:dev   # http://localhost:5000
+   npm run client       # http://localhost:5173
    ```
 
 ---
 
-### 3. Environment Configuration
-
-1. In the `server/` directory, copy `.env.example` to `.env`:
-   ```bash
-   cd server
-   cp .env.example .env
-   ```
-
-2. Fill in your environment variables:
-   ```env
-   PORT=5000
-   NODE_ENV=development
-   DEMO_MODE=true
-   JWT_SECRET=your_secure_random_jwt_secret_key_at_least_32_characters
-   JWT_EXPIRES_IN=7d
-   MONGO_URI=mongodb://127.0.0.1:27017/pg_management
-   GEMINI_API_KEY=your_google_gemini_api_key_here
-   CLIENT_URL=http://localhost:5173
-   ```
-
----
-
-### 4. Seed the Database
-
-Populate your MongoDB database with realistic demo rooms, tenants, invoices, expenses, notices, date-specific mess menus, attendance records, and PG policies:
+## Verification & Ops Commands
 
 ```bash
-cd server
-npm run seed
+npm --prefix client run lint   # Oxlint check
+npm run build                  # Vite production build
+npm test                       # Server unit, security, validation & parity tests
+npm run test:release           # Release readiness, migrations, outage redaction
+npm run test:system            # Build + full API/concurrency + Playwright browser E2E
+npm run check:records          # Read-only MongoDB integrity reconciliation
+npm run check:target           # Validate cutover DB readiness (dry run)
+npm run backup:windows         # Create DPAPI-encrypted v2 backup (Windows)
+node verify-backup.mjs <file>  # Isolated restore & reconciliation (exits non-zero on flags)
 ```
 
 ---
 
-### 5. Running the Application
+## Security Highlights
 
-1. **Start Backend Server:**
-   ```bash
-   cd server
-   npm run dev
-   ```
-   *Backend runs on `http://localhost:5000`*
-
-2. **Start Frontend Client:**
-   ```bash
-   cd ../client
-   npm run dev
-   ```
-   *Frontend runs on `http://localhost:5173`*
+- Global JSON body limit lowered to `1mb`; upload-capable `/api/invoices` and `/api/complaints` routes allow `6mb`.
+- Uploaded payment proof images validated against real PNG/JPEG/WebP magic bytes and a 4 MB decoded byte limit.
+- Rate limiters protect `/api/auth/login`, `/api/auth/register`, `/api/auth/change-password`, and all `/api/ai/*` routes.
+- Admin-only payment proof review and manual payment recording with `submittedBy` self-approval guard.
+- Demo accounts are returned only when `DEMO_MODE=true`; no demo passwords are hardcoded in the client bundle.
+- CSV exports neutralize formula injection (`=`, `+`, `-`, `@`, `\t`, `\r`).
 
 ---
 
-### 6. Running Automated Tests
+## License
 
-```bash
-cd server
-npm test
-```
-*Executes all 50 unit, security, and business logic tests.*
-
----
-
-## 🔑 Demo Login Accounts
-
-| Role | Email | Password | Permissions |
-|---|---|---|---|
-| 👑 **Admin** | `admin@pg.com` | `Password@123` | Full access across all rooms, tenants, billing, expenses, reports, and AI settings. |
-| 🛠️ **Staff** | `staff@pg.com` | `Password@123` | Maintenance tickets, visitor logs, room views, and mess menu updates. |
-| 🎓 **Tenant** | `tenant@pg.com` | `Password@123` | Personal invoices, payments, maintenance tickets, notices, and mess attendance. |
-| 🎓 **Tenant 2** | `priya@gmail.com` | `Password@123` | Resident profile in Room 101. |
-| 🎓 **Tenant 3** | `aman@gmail.com` | `Password@123` | Resident profile in Room 201. |
-
----
-
-## 📄 License
-
-This project is licensed under the MIT License.
+MIT

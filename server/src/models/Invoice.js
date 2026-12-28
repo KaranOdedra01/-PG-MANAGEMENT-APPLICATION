@@ -1,11 +1,23 @@
 import mongoose from 'mongoose';
 
 const invoiceSchema = new mongoose.Schema({
+  pgId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'PG',
+    required: [true, 'PG workspace ID is required'],
+    index: true
+  },
+  period: String,
+  paymentKeys: { type: [String], default: undefined, select: false },
+  payments: [{ paise: Number, date: Date, actor: mongoose.Schema.Types.ObjectId,
+    reference: String, mode: String, requestId: String }],
+  paidPaise: { type: Number, default: 0 },
+  voidedBy: mongoose.Schema.Types.ObjectId,
+  voidedAt: Date,
   invoiceNumber: { 
     type: String, 
     unique: true, 
-    sparse: true,
-    index: true 
+    sparse: true 
   },
   tenantId: { 
     type: mongoose.Schema.Types.ObjectId, 
@@ -68,6 +80,11 @@ const invoiceSchema = new mongoose.Schema({
     required: [true, 'Total amount is required'],
     min: [0, 'Total amount cannot be negative'] 
   },
+  amountPaid: {
+    type: Number,
+    default: 0,
+    min: [0, 'Amount paid cannot be negative']
+  },
   status: { 
     type: String, 
     enum: ['pending', 'paid', 'partially_paid', 'overdue', 'cancelled', 'payment_under_review'], 
@@ -85,7 +102,7 @@ const invoiceSchema = new mongoose.Schema({
   },
   paymentMode: { 
     type: String, 
-    enum: ['UPI', 'Bank Transfer', 'Cash', 'Cheque', 'Card', 'Pending'],
+    enum: ['UPI', 'Bank Transfer', 'Cash', 'Cheque', 'Card', 'Other', 'Pending'],
     default: 'Pending' 
   },
   transactionId: {
@@ -111,6 +128,16 @@ const invoiceSchema = new mongoose.Schema({
     amountPaid: {
       type: Number,
       default: 0
+    },
+    notes: {
+      type: String,
+      default: '',
+      trim: true
+    },
+    submittedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null
     },
     submittedAt: {
       type: Date,
@@ -142,9 +169,38 @@ const invoiceSchema = new mongoose.Schema({
     default: '',
     trim: true
   }
-}, { timestamps: true });
+}, { timestamps: true, optimisticConcurrency: true });
+// Reserve all credited references in the same atomic write as the ledger.
+export function paymentKeys(invoice) {
+  const entries = invoice.payments?.length ? invoice.payments :
+    invoice.amountPaid || invoice.paidPaise || invoice.status === 'paid'
+      ? [{ reference: invoice.transactionId, mode: invoice.paymentMode }] : [];
+  return entries.filter(p => p.mode !== 'Cash' && p.reference?.trim())
+    .map(p => p.reference.trim().toUpperCase());
+}
 
-invoiceSchema.pre('save', function(next) {
+invoiceSchema.pre('validate', function() {
+  const keys = paymentKeys(this);
+  if (new Set(keys).size !== keys.length) this.invalidate('payments', 'Payment already recorded.');
+  this.paymentKeys = keys.length ? keys : undefined;
+});
+invoiceSchema.index({ pgId: 1, paymentKeys: 1 }, {
+  unique: true, partialFilterExpression: { paymentKeys: { $type: 'string' } }
+});
+invoiceSchema.index({ tenantId: 1, period: 1 }, {
+  unique: true, partialFilterExpression: { period: { $type: 'string' }, status: { $in: ['pending','overdue','paid','partially_paid','payment_under_review'] } }
+});
+invoiceSchema.index({ pgId: 1, tenantId: 1, dueDate: -1 });
+invoiceSchema.index({ pgId: 1, status: 1, dueDate: 1 });
+invoiceSchema.index({ pgId: 1, period: 1, status: 1 });
+
+invoiceSchema.set('toJSON', { transform(_doc, row) {
+  delete row.paymentKeys;
+  if (row.status === 'pending' && row.dueDate < new Date()) row.status = 'overdue';
+  return row;
+} });
+
+invoiceSchema.pre('save', function() {
   // Always enforce server-side calculation
   const calculated = (this.baseRent || 0) + 
                      (this.electricityCharge || 0) + 
@@ -152,13 +208,17 @@ invoiceSchema.pre('save', function(next) {
                      (this.messFee || 0) + 
                      (this.lateFee || 0) - 
                      (this.discount || 0);
-  this.totalAmount = Math.max(0, calculated);
+  this.totalAmount = Math.max(0, Math.round(calculated * 100) / 100);
+
+  // Keep year aligned with billing period when available
+  if (this.period && /^\d{4}-\d{2}$/.test(this.period)) {
+    this.year = Number(this.period.slice(0, 4));
+  }
 
   // Auto-generate invoice number if missing
   if (!this.invoiceNumber) {
     this.invoiceNumber = `INV-${Date.now().toString(36).toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
   }
-  next();
 });
 
 export default mongoose.models.Invoice || mongoose.model('Invoice', invoiceSchema);

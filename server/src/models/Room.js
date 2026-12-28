@@ -7,13 +7,17 @@ const bedSchema = new mongoose.Schema({
 }, { _id: false });
 
 const roomSchema = new mongoose.Schema({
+  pgId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'PG',
+    required: [true, 'PG workspace ID is required'],
+    index: true
+  },
   roomNumber: { 
     type: String, 
     required: [true, 'Room number is required'], 
-    unique: true, 
     trim: true,
-    uppercase: true,
-    index: true 
+    uppercase: true 
   },
   floor: { 
     type: Number, 
@@ -53,10 +57,14 @@ const roomSchema = new mongoose.Schema({
   beds: [bedSchema],
   tenants: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }]
 }, { 
-  timestamps: true,
+  optimisticConcurrency: true, timestamps: true,
   toJSON: { virtuals: true },
   toObject: { virtuals: true }
 });
+
+// Compound unique room number scoped to each PG
+roomSchema.index({ pgId: 1, roomNumber: 1 }, { unique: true });
+roomSchema.index({ pgId: 1, floor: 1, roomNumber: 1 });
 
 // Virtual available beds
 roomSchema.virtual('availableBeds').get(function() {
@@ -64,7 +72,7 @@ roomSchema.virtual('availableBeds').get(function() {
 });
 
 // Single source of truth: synchronize occupiedBeds and status strictly from beds subdocument
-roomSchema.pre('save', function(next) {
+roomSchema.pre('save', function() {
   if (this.beds && Array.isArray(this.beds) && this.beds.length > 0) {
     const occupied = this.beds.filter(b => b.isOccupied && b.tenantId);
     this.occupiedBeds = occupied.length;
@@ -73,7 +81,7 @@ roomSchema.pre('save', function(next) {
 
   // Data corruption guard: Abort if occupied beds exceed room capacity
   if (this.occupiedBeds > this.capacity) {
-    return next(new Error(`Data Corruption Error: Room ${this.roomNumber} has ${this.occupiedBeds} occupied beds, which exceeds capacity of ${this.capacity}.`));
+    throw new Error(`Data Corruption Error: Room ${this.roomNumber} has ${this.occupiedBeds} occupied beds, which exceeds capacity of ${this.capacity}.`);
   }
 
   // Clear semantics: maintenance is manual; available vs occupied is calculated automatically
@@ -85,7 +93,6 @@ roomSchema.pre('save', function(next) {
     }
   }
 
-  next();
 });
 
 export default mongoose.models.Room || mongoose.model('Room', roomSchema);

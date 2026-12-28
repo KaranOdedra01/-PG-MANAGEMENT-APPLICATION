@@ -1,12 +1,16 @@
 import mongoose from 'mongoose';
 
 const messMenuSchema = new mongoose.Schema({
+  pgId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'PG',
+    required: [true, 'PG workspace ID is required'],
+    index: true
+  },
   day: { 
     type: String, 
     enum: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'],
-    required: [true, 'Day is required'], 
-    unique: true,
-    index: true 
+    required: [true, 'Day is required']
   },
   breakfast: { type: String, required: [true, 'Breakfast menu is required'], trim: true },
   lunch: { type: String, required: [true, 'Lunch menu is required'], trim: true },
@@ -15,13 +19,20 @@ const messMenuSchema = new mongoose.Schema({
   specialNote: { type: String, default: '', trim: true }
 }, { timestamps: true });
 
+messMenuSchema.index({ pgId: 1, day: 1 }, { unique: true });
+
 const mealSubscriptionSchema = new mongoose.Schema({
+  pgId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'PG',
+    required: [true, 'PG workspace ID is required'],
+    index: true
+  },
   userId: { 
     type: mongoose.Schema.Types.ObjectId, 
     ref: 'User', 
     required: true, 
-    unique: true,
-    index: true 
+    unique: true 
   },
   plan: { 
     type: String, 
@@ -46,6 +57,12 @@ const mealSubscriptionSchema = new mongoose.Schema({
 
 // Date-Specific Meal Attendance Schema
 const mealAttendanceSchema = new mongoose.Schema({
+  pgId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'PG',
+    required: [true, 'PG workspace ID is required'],
+    index: true
+  },
   userId: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'User',
@@ -74,6 +91,7 @@ const mealAttendanceSchema = new mongoose.Schema({
 
 // Compound unique constraint to ensure 1 record per user per date
 mealAttendanceSchema.index({ userId: 1, date: 1 }, { unique: true });
+mealAttendanceSchema.index({ pgId: 1, date: 1 });
 
 export const MessMenu = mongoose.models.MessMenu || mongoose.model('MessMenu', messMenuSchema);
 export const MealSubscription = mongoose.models.MealSubscription || mongoose.model('MealSubscription', mealSubscriptionSchema);

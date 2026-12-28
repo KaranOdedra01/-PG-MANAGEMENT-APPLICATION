@@ -1,6 +1,14 @@
 import mongoose from 'mongoose';
 
 const visitorSchema = new mongoose.Schema({
+  pgId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'PG',
+    required: [true, 'PG workspace ID is required'],
+    index: true
+  },
+  archivedAt: { type: Date, index: true },
+  archivedBy: mongoose.Schema.Types.ObjectId,
   name: { 
     type: String, 
     required: [true, 'Visitor name is required'],
@@ -72,6 +80,16 @@ const visitorSchema = new mongoose.Schema({
     trim: true 
   }
 }, { timestamps: true });
+
+visitorSchema.pre(['find','findOne','countDocuments'],function() {
+  this.where({archivedAt:null});
+});
+visitorSchema.pre('aggregate',function() {
+  this.pipeline().unshift({$match:{archivedAt:null}});
+});
+
+visitorSchema.index({ pgId: 1, archivedAt: 1, status: 1, entryTime: -1 });
+visitorSchema.index({ pgId: 1, tenantId: 1, entryTime: -1 });
 
 export default mongoose.models.Visitor || mongoose.model('Visitor', visitorSchema);
 

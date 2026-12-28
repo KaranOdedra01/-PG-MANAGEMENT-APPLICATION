@@ -1,211 +1,220 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api from '../api/axios';
-import { 
-  Bell, 
-  CheckCheck, 
-  Receipt, 
-  Wrench, 
-  Megaphone, 
-  DoorOpen, 
-  ShieldAlert, 
-  CheckCircle2, 
-  Clock, 
+import { useToast } from '../context/ToastContext';
+import { useNotifications } from '../context/NotificationsContext';
+import { formatRelativeTime } from '../config/brand';
+import { Pagination } from '../components/Pagination';
+import {
+  Card,
+  PageHeader,
+  Button,
+  Badge,
+  ListSkeleton,
+  EmptyState,
+  ErrorState,
+  GlidingTabs,
+} from '../components/ui';
+import {
+  Bell,
+  CheckCheck,
+  Receipt,
+  Wrench,
+  Megaphone,
+  Home,
+  CreditCard,
+  Users,
   RefreshCw,
-  ArrowRight,
-  ExternalLink
 } from 'lucide-react';
+
+const PAGE_SIZE = 20;
+
+const TYPE_META = {
+  invoice: { icon: Receipt, tone: 'bg-amber-50 text-amber-600 dark:bg-amber-500/15 dark:text-amber-400', label: 'Invoice' },
+  payment: { icon: CreditCard, tone: 'bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400', label: 'Payment' },
+  complaint: { icon: Wrench, tone: 'bg-rose-50 text-rose-600 dark:bg-rose-500/15 dark:text-rose-400', label: 'Complaint' },
+  notice: { icon: Megaphone, tone: 'bg-brand-soft text-brand-text', label: 'Notice' },
+  room: { icon: Home, tone: 'bg-sky-50 text-sky-600 dark:bg-sky-500/15 dark:text-sky-400', label: 'Room' },
+  visitor: { icon: Users, tone: 'bg-teal-50 text-teal-600 dark:bg-teal-500/15 dark:text-teal-400', label: 'Visitor' },
+};
 
 export const Notifications = () => {
   const navigate = useNavigate();
+  const toast = useToast();
+  const { refresh: refreshGlobal, setUnreadCount: setGlobalUnread } = useNotifications();
   const [notifications, setNotifications] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [totalAll, setTotalAll] = useState(0);
+  const [totalItems, setTotalItems] = useState(0);
+  const [filter, setFilter] = useState('all');
   const [loading, setLoading] = useState(true);
-  const [markingAll, setMarkingAll] = useState(false);
+  const [error, setError] = useState('');
+  const [currentPage, setCurrentPage] = useState(1);
 
-  const fetchNotifications = async () => {
+  const fetchNotifications = useCallback(async () => {
     try {
       setLoading(true);
-      const res = await api.get('/notifications');
+      setError('');
+      const res = await api.get('/notifications', {
+        params: {
+          page: currentPage,
+          limit: PAGE_SIZE,
+          ...(filter === 'unread' ? { unreadOnly: 'true' } : {}),
+        },
+      });
       if (res.data?.success) {
         setNotifications(res.data.data || []);
-        setUnreadCount(res.data.unreadCount || 0);
+        const count = res.data.unreadCount || 0;
+        const paginationTotal = res.data.pagination?.total ?? (res.data.data?.length || 0);
+        setUnreadCount(count);
+        setGlobalUnread(count);
+        setTotalItems(paginationTotal);
+        setTotalAll(res.data.totalAll ?? paginationTotal);
       }
     } catch (err) {
-      console.error('Failed to load notifications:', err);
+      setError(err.response?.data?.message || 'Could not load notifications.');
     } finally {
       setLoading(false);
     }
-  };
+  }, [currentPage, filter, setGlobalUnread]);
 
   useEffect(() => {
     fetchNotifications();
-  }, []);
+  }, [fetchNotifications]);
 
   const handleMarkAllRead = async () => {
     try {
-      setMarkingAll(true);
       await api.patch('/notifications/read-all');
-      setNotifications(prev => prev.map(n => ({ ...n, isRead: true })));
+      setNotifications((prev) => (filter === 'unread' ? [] : prev.map((n) => ({ ...n, isRead: true }))));
       setUnreadCount(0);
+      setGlobalUnread(0);
+      if (filter === 'unread') setTotalItems(0);
+      toast.success('All notifications marked as read');
     } catch (err) {
-      alert('Failed to mark all as read');
-    } finally {
-      setMarkingAll(false);
+      toast.error(err.response?.data?.message || 'Failed to mark notifications as read');
     }
   };
 
-  const handleNotificationClick = async (notif) => {
+  const handleOpen = async (notif) => {
     if (!notif.isRead) {
       try {
         await api.patch(`/notifications/${notif._id}/read`);
-        setNotifications(prev => prev.map(n => n._id === notif._id ? { ...n, isRead: true } : n));
-        setUnreadCount(prev => Math.max(0, prev - 1));
-      } catch (err) {
-        // Continue navigation regardless
+        setNotifications((prev) =>
+          filter === 'unread'
+            ? prev.filter((n) => n._id !== notif._id)
+            : prev.map((n) => (n._id === notif._id ? { ...n, isRead: true } : n))
+        );
+        setUnreadCount((prev) => {
+          const next = Math.max(0, prev - 1);
+          setGlobalUnread(next);
+          return next;
+        });
+        if (filter === 'unread') setTotalItems((prev) => Math.max(0, prev - 1));
+      } catch {
+        // Still allow navigation
       }
     }
-
-    if (notif.link) {
+    if (notif.link && notif.link.startsWith('/') && !notif.link.startsWith('//')) {
       navigate(notif.link);
-    }
-  };
-
-  const formatRelativeTime = (dateStr) => {
-    const date = new Date(dateStr);
-    const now = new Date();
-    const diffSec = Math.floor((now - date) / 1000);
-
-    if (diffSec < 60) return 'Just now';
-    if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
-    if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
-    if (diffSec < 172800) return 'Yesterday';
-    return date.toLocaleDateString();
-  };
-
-  const getTypeIcon = (type) => {
-    switch (type) {
-      case 'invoice':
-      case 'payment':
-        return <Receipt className="w-5 h-5 text-emerald-500" />;
-      case 'complaint':
-        return <Wrench className="w-5 h-5 text-rose-500" />;
-      case 'notice':
-        return <Megaphone className="w-5 h-5 text-amber-500" />;
-      case 'visitor':
-        return <DoorOpen className="w-5 h-5 text-cyan-500" />;
-      case 'room':
-        return <ShieldAlert className="w-5 h-5 text-violet-500" />;
-      default:
-        return <Bell className="w-5 h-5 text-indigo-500" />;
     }
   };
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 mb-1">
-            <span className="text-xs font-semibold uppercase tracking-wider text-indigo-400 bg-indigo-500/10 px-2.5 py-0.5 rounded-full border border-indigo-500/20">
-              Notification Inbox
-            </span>
-          </div>
-          <h2 className="text-2xl md:text-3xl font-extrabold text-slate-900 dark:text-slate-100 tracking-tight flex items-center gap-2.5">
-            <Bell className="w-7 h-7 text-indigo-500" />
-            Alerts & Activity Notifications
-          </h2>
-          <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-            Stay updated with rent invoices, maintenance ticket updates, visitor entries, and management broadcasts.
-          </p>
-        </div>
+      <PageHeader
+        badge="Inbox"
+        title="Notifications"
+        subtitle="Real-time alerts for rent invoices, payment proofs, maintenance updates, and announcements."
+        actions={
+          <>
+            <Button variant="secondary" onClick={() => { fetchNotifications(); refreshGlobal(); }}>
+              <RefreshCw className="w-3.5 h-3.5" />
+              Refresh
+            </Button>
+            {unreadCount > 0 && (
+              <Button onClick={handleMarkAllRead}>
+                <CheckCheck className="w-3.5 h-3.5" />
+                Mark all read ({unreadCount})
+              </Button>
+            )}
+          </>
+        }
+      />
 
-        <div className="flex items-center gap-2.5">
-          <button
-            onClick={fetchNotifications}
-            disabled={loading}
-            className="p-2.5 rounded-xl bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors shadow-sm"
-            title="Refresh Notifications"
-          >
-            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin text-indigo-500' : ''}`} />
-          </button>
+      {/* Filter Pills */}
+      <GlidingTabs
+        layoutId="notifications-filter-tab"
+        value={filter}
+        onChange={(val) => { setFilter(val); setCurrentPage(1); }}
+        items={[
+          { id: 'all', label: `All (${totalAll})` },
+          { id: 'unread', label: `Unread (${unreadCount})` },
+        ]}
+      />
 
-          {unreadCount > 0 && (
-            <button
-              onClick={handleMarkAllRead}
-              disabled={markingAll}
-              className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold flex items-center gap-1.5 shadow-md shadow-indigo-600/20 transition-all disabled:opacity-50"
-            >
-              <CheckCheck className="w-4 h-4" />
-              {markingAll ? 'Marking...' : 'Mark All Read'}
-            </button>
-          )}
-        </div>
-      </div>
+      {error && <ErrorState message={error} onRetry={fetchNotifications} />}
 
-      {/* Notifications List */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm overflow-hidden">
-        {loading ? (
-          <div className="p-12 text-center text-xs text-slate-400">Loading your notifications...</div>
-        ) : notifications.length === 0 ? (
-          <div className="p-12 text-center space-y-3">
-            <div className="w-12 h-12 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-400 flex items-center justify-center mx-auto">
-              <CheckCircle2 className="w-6 h-6" />
-            </div>
-            <h4 className="text-sm font-bold text-slate-900 dark:text-slate-100">You're All Caught Up!</h4>
-            <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto">
-              No new alerts or pending notices at this moment. You will be notified when rent is generated or a complaint status changes.
-            </p>
-          </div>
-        ) : (
-          <div className="divide-y divide-slate-100 dark:divide-slate-800">
-            {notifications.map((notif) => (
-              <div
-                key={notif._id}
-                onClick={() => handleNotificationClick(notif)}
-                className={`p-4 sm:p-5 flex items-start gap-4 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors cursor-pointer ${
-                  !notif.isRead
-                    ? 'border-l-4 border-l-indigo-600 bg-indigo-50/30 dark:bg-indigo-950/10'
-                    : ''
-                }`}
-              >
-                <div className="p-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 shrink-0 mt-0.5">
-                  {getTypeIcon(notif.type)}
-                </div>
-
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center justify-between gap-2">
-                    <h4 className={`text-sm tracking-tight ${!notif.isRead ? 'font-bold text-slate-900 dark:text-slate-100' : 'font-medium text-slate-700 dark:text-slate-300'}`}>
-                      {notif.title}
-                    </h4>
-                    <span className="text-[11px] text-slate-400 shrink-0 flex items-center gap-1">
-                      <Clock className="w-3 h-3" />
-                      {formatRelativeTime(notif.createdAt)}
-                    </span>
+      {loading ? (
+        <ListSkeleton rows={6} />
+      ) : notifications.length === 0 ? (
+        <EmptyState
+          icon={Bell}
+          title={filter === 'unread' ? 'No unread notifications' : 'Your inbox is empty'}
+          description={
+            filter === 'unread'
+              ? 'You have reviewed every alert.'
+              : 'New invoices, maintenance updates, and notices will appear here.'
+          }
+        />
+      ) : (
+        <Card className="overflow-hidden">
+          <div className="divide-y divide-line">
+            {notifications.map((notif) => {
+              const meta = TYPE_META[notif.type] || {
+                icon: Bell,
+                tone: 'bg-surface-muted text-ink-muted',
+                label: 'System',
+              };
+              const Icon = meta.icon;
+              return (
+                <button
+                  type="button"
+                  key={notif._id}
+                  onClick={() => handleOpen(notif)}
+                  className={`w-full text-left px-5 py-4 flex items-start gap-4 transition-colors hover:bg-surface-muted/60 ${
+                    notif.isRead ? 'opacity-75' : 'bg-brand-soft/30'
+                  }`}
+                >
+                  <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${meta.tone}`}>
+                    <Icon className="w-5 h-5" />
                   </div>
-
-                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 leading-relaxed">
-                    {notif.message}
-                  </p>
-
-                  {notif.link && (
-                    <div className="mt-2 flex items-center gap-1 text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline">
-                      <span>View details</span>
-                      <ArrowRight className="w-3 h-3" />
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h3 className="text-sm font-semibold text-ink">{notif.title}</h3>
+                      <Badge tone={notif.isRead ? 'neutral' : 'brand'}>{meta.label}</Badge>
+                      {!notif.isRead && (
+                        <span className="w-2 h-2 rounded-full bg-brand shrink-0" aria-label="Unread" />
+                      )}
                     </div>
-                  )}
-                </div>
-
-                {!notif.isRead && (
-                  <span className="w-2.5 h-2.5 rounded-full bg-indigo-600 mt-2 shrink-0 animate-pulse" />
-                )}
-              </div>
-            ))}
+                    <p className="text-xs text-ink-muted mt-1 leading-relaxed">{notif.message}</p>
+                  </div>
+                  <span className="text-[11px] text-ink-subtle whitespace-nowrap shrink-0 mt-0.5 tabular-nums">
+                    {formatRelativeTime(notif.createdAt)}
+                  </span>
+                </button>
+              );
+            })}
           </div>
-        )}
-      </div>
+          <div className="px-5 pb-4">
+            <Pagination
+              currentPage={currentPage}
+              totalItems={totalItems}
+              pageSize={PAGE_SIZE}
+              onPageChange={setCurrentPage}
+            />
+          </div>
+        </Card>
+      )}
     </div>
   );
 };
-
-export default Notifications;

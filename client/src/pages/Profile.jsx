@@ -1,25 +1,48 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
 import api from '../api/axios';
-import { 
-  User, 
-  Mail, 
-  Phone, 
-  Shield, 
-  KeyRound, 
-  CheckCircle2, 
-  AlertCircle, 
-  Save, 
-  Home, 
-  Calendar, 
-  CreditCard,
+import {
+  PageHeader,
+  Card,
+  CardHeader,
+  Avatar,
+  Badge,
+  StatusBadge,
+  Button,
+  FormField,
+  Input,
+  Skeleton,
+  EmptyState,
+} from '../components/ui';
+import { formatCurrency, formatDate } from '../config/brand';
+import {
+  User,
+  Mail,
+  Phone,
+  KeyRound,
+  CheckCircle2,
+  AlertCircle,
+  Save,
+  Home,
   Lock,
   Eye,
-  EyeOff
+  EyeOff,
+  Copy,
+  Check,
+  Building2,
 } from 'lucide-react';
+
+const formatBedLabel = (rawBed) => {
+  if (!rawBed) return 'Not assigned';
+  const trimmed = String(rawBed).trim();
+  if (!trimmed) return 'Not assigned';
+  return /^bed\b/i.test(trimmed) ? trimmed : `Bed ${trimmed}`;
+};
 
 export const Profile = () => {
   const { user, updateUser } = useAuth();
+  const toast = useToast();
   const isTenant = user?.role === 'tenant';
 
   // Profile Form
@@ -29,28 +52,51 @@ export const Profile = () => {
     emergencyContact: {
       name: '',
       phone: '',
-      relation: ''
-    }
+      relation: '',
+    },
   });
   const [savingProfile, setSavingProfile] = useState(false);
-  const [profileSuccess, setProfileSuccess] = useState('');
   const [profileError, setProfileError] = useState('');
 
   // Password Form
   const [passwordData, setPasswordData] = useState({
     currentPassword: '',
     newPassword: '',
-    confirmPassword: ''
+    confirmPassword: '',
   });
   const [showCurrent, setShowCurrent] = useState(false);
   const [showNew, setShowNew] = useState(false);
+  const [showConfirm, setShowConfirm] = useState(false);
   const [savingPassword, setSavingPassword] = useState(false);
-  const [passwordSuccess, setPasswordSuccess] = useState('');
   const [passwordError, setPasswordError] = useState('');
+  const [passwordSuccess, setPasswordSuccess] = useState(false);
 
   // Tenant Room Info
   const [tenantInfo, setTenantInfo] = useState(null);
   const [loadingTenant, setLoadingTenant] = useState(false);
+  const [tenantMissing, setTenantMissing] = useState(false);
+  const [copiedId, setCopiedId] = useState(false);
+
+  const userId = user?._id;
+  const fetchTenantDetails = useCallback(async () => {
+    if (!userId) return;
+    try {
+      setLoadingTenant(true);
+      setTenantMissing(false);
+      const res = await api.get(`/tenants/${userId}`);
+      if (res.data?.success && res.data.data) {
+        setTenantInfo(res.data.data);
+      } else {
+        setTenantInfo(null);
+        setTenantMissing(true);
+      }
+    } catch {
+      setTenantInfo(null);
+      setTenantMissing(true);
+    } finally {
+      setLoadingTenant(false);
+    }
+  }, [userId]);
 
   useEffect(() => {
     if (user) {
@@ -60,47 +106,40 @@ export const Profile = () => {
         emergencyContact: {
           name: user.emergencyContact?.name || '',
           phone: user.emergencyContact?.phone || '',
-          relation: user.emergencyContact?.relation || ''
-        }
+          relation: user.emergencyContact?.relation || '',
+        },
       });
     }
-
     if (isTenant) {
       fetchTenantDetails();
     }
-  }, [user]);
-
-  const fetchTenantDetails = async () => {
-    try {
-      setLoadingTenant(true);
-      const res = await api.get('/tenants');
-      if (res.data?.success && res.data.data?.length > 0) {
-        setTenantInfo(res.data.data[0]);
-      }
-    } catch (err) {
-      console.warn('Could not fetch tenant room info:', err);
-    } finally {
-      setLoadingTenant(false);
-    }
-  };
+  }, [user, isTenant, fetchTenantDetails]);
 
   const handleProfileSubmit = async (e) => {
     e.preventDefault();
-    setProfileSuccess('');
     setProfileError('');
     setSavingProfile(true);
-
     try {
-      const res = await api.patch('/auth/profile', profileData);
+      const payload = {
+        name: profileData.name.trim(),
+        phone: profileData.phone.trim(),
+        emergencyContact: {
+          name: profileData.emergencyContact.name.trim(),
+          phone: profileData.emergencyContact.phone.trim(),
+          relation: profileData.emergencyContact.relation.trim(),
+        },
+      };
+      const res = await api.patch('/auth/profile', payload);
       if (res.data?.success) {
-        setProfileSuccess('Profile updated successfully!');
         if (updateUser) {
-          updateUser(res.data.data);
+          updateUser({ ...user, ...res.data.data });
         }
-        setTimeout(() => setProfileSuccess(''), 4000);
+        toast.success('Profile updated successfully');
       }
     } catch (err) {
-      setProfileError(err.response?.data?.message || err.message || 'Failed to update profile');
+      const msg = err.response?.data?.message || err.message || 'Failed to update profile';
+      setProfileError(msg);
+      toast.error(msg);
     } finally {
       setSavingProfile(false);
     }
@@ -108,343 +147,391 @@ export const Profile = () => {
 
   const handlePasswordSubmit = async (e) => {
     e.preventDefault();
-    setPasswordSuccess('');
     setPasswordError('');
+    setPasswordSuccess(false);
 
     if (passwordData.newPassword.length < 6) {
-      setPasswordError('New password must be at least 6 characters');
+      setPasswordError('New password must be at least 6 characters.');
       return;
     }
-
+    if (passwordData.newPassword === passwordData.currentPassword) {
+      setPasswordError('New password must be different from your current password.');
+      return;
+    }
     if (passwordData.newPassword !== passwordData.confirmPassword) {
-      setPasswordError('New passwords do not match');
+      setPasswordError('New passwords do not match.');
       return;
     }
 
     setSavingPassword(true);
-
     try {
       const res = await api.post('/auth/change-password', {
         currentPassword: passwordData.currentPassword,
-        newPassword: passwordData.newPassword
+        newPassword: passwordData.newPassword,
       });
 
       if (res.data?.success) {
-        setPasswordSuccess('Password changed successfully!');
+        if (res.data.data?.token) {
+          localStorage.setItem('pg_auth_token', res.data.data.token);
+        }
+        if (user?.mustChangePassword && updateUser) {
+          updateUser({ ...user, mustChangePassword: false });
+        }
+        setPasswordSuccess(true);
         setPasswordData({ currentPassword: '', newPassword: '', confirmPassword: '' });
-        setTimeout(() => setPasswordSuccess(''), 4000);
+        toast.success('Password changed successfully');
       }
     } catch (err) {
-      setPasswordError(err.response?.data?.message || err.message || 'Failed to change password');
+      const msg = err.response?.data?.message || err.message || 'Failed to change password';
+      setPasswordError(msg);
+      toast.error(msg);
     } finally {
       setSavingPassword(false);
     }
   };
 
+  const rentDisplay =
+    tenantInfo?.monthlyRent != null && tenantInfo.monthlyRent !== ''
+      ? formatCurrency(tenantInfo.monthlyRent)
+      : '—';
+
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div>
-        <div className="flex items-center gap-2 mb-1">
-          <span className="text-xs font-semibold uppercase tracking-wider text-indigo-400 bg-indigo-500/10 px-2.5 py-0.5 rounded-full border border-indigo-500/20">
-            Account & Security
-          </span>
-        </div>
-        <h2 className="text-2xl md:text-3xl font-extrabold text-slate-900 dark:text-slate-100 tracking-tight flex items-center gap-2.5">
-          <User className="w-7 h-7 text-indigo-500" />
-          My Profile & Settings
-        </h2>
-        <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-          Manage your personal details, emergency contacts, room assignment, and login credentials.
-        </p>
-      </div>
+    <div className="space-y-6 sd-fade-in">
+      <PageHeader
+        badge="Account & Security"
+        title="My Profile"
+        subtitle="Manage your personal information, emergency contacts, room allocation, and password."
+      />
 
-      {/* Profile Overview Card */}
-      <div className="p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col sm:flex-row items-center sm:items-start gap-5">
-        <div className="w-20 h-20 rounded-2xl bg-indigo-500/10 text-indigo-500 font-extrabold flex items-center justify-center text-3xl border border-indigo-500/20 shadow-inner shrink-0">
-          {user?.name?.charAt(0) || 'U'}
-        </div>
+      {/* Profile Overview */}
+      <Card className="p-6 flex flex-col sm:flex-row items-center sm:items-start gap-5">
+        <Avatar name={user?.name || 'User'} size="lg" className="w-16 h-16 text-xl rounded-2xl" />
 
-        <div className="flex-1 text-center sm:text-left space-y-1">
+        <div className="flex-1 text-center sm:text-left space-y-1.5 min-w-0">
           <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
-            <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100">{user?.name}</h3>
-            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-indigo-500/10 text-indigo-500 border border-indigo-500/20">
+            <h2 className="text-lg font-bold text-ink truncate">{user?.name}</h2>
+            <Badge tone="brand" className="capitalize">
               {user?.role}
-            </span>
-            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-emerald-500/10 text-emerald-500 border border-emerald-500/20 flex items-center gap-1">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" /> Active
-            </span>
+            </Badge>
+            <StatusBadge status="active" />
           </div>
 
-          <p className="text-xs text-slate-500 dark:text-slate-400 flex items-center justify-center sm:justify-start gap-1.5">
-            <Mail className="w-3.5 h-3.5" /> {user?.email}
+          <p className="text-sm text-ink-muted flex items-center justify-center sm:justify-start gap-1.5">
+            <Mail className="w-4 h-4 text-ink-subtle shrink-0" />
+            <span className="truncate">{user?.email}</span>
           </p>
 
-          <p className="text-xs text-slate-500 dark:text-slate-400 flex items-center justify-center sm:justify-start gap-1.5">
-            <Phone className="w-3.5 h-3.5" /> {user?.phone || 'No phone registered'}
+          <p className="text-sm text-ink-muted flex items-center justify-center sm:justify-start gap-1.5">
+            <Phone className="w-4 h-4 text-ink-subtle shrink-0" />
+            <span>{user?.phone || 'No phone number registered'}</span>
           </p>
+
+          {(user?.pgCode || user?.memberId) && (
+            <div className="pt-2 flex flex-wrap items-center justify-center sm:justify-start gap-2">
+              {user?.pgCode && (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-surface-muted border border-line text-xs text-ink-muted">
+                  <Building2 className="w-3.5 h-3.5 text-brand-text" />
+                  <span>{user?.pgName || 'PG Workspace'}</span>
+                  <span className="font-mono font-bold text-accent">({user.pgCode})</span>
+                </span>
+              )}
+              {user?.memberId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(user.memberId).then(() => {
+                      setCopiedId(true);
+                      toast.success(`Copied Member ID: ${user.memberId}`);
+                      setTimeout(() => setCopiedId(false), 1800);
+                    }).catch(() => {});
+                  }}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-brand-soft border border-brand/25 text-xs font-mono font-bold text-brand-text hover:bg-brand/15 transition-colors"
+                  title="Copy your unique Member ID for fast sign-in"
+                >
+                  <KeyRound className="w-3.5 h-3.5" />
+                  <span>ID: {user.memberId}</span>
+                  {copiedId ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3 h-3 opacity-70" />}
+                </button>
+              )}
+            </div>
+          )}
         </div>
-      </div>
+      </Card>
 
-      {/* Tenant Room Info Card (if Tenant) */}
+      {/* Tenant Room Allocation */}
       {isTenant && (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm p-6 space-y-4">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-xl bg-emerald-500/10 text-emerald-500 border border-emerald-500/20">
-              <Home className="w-5 h-5" />
-            </div>
-            <div>
-              <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">My Room Allocation</h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400">Assigned PG accommodation details</p>
-            </div>
+        <Card>
+          <CardHeader
+            icon={Home}
+            title="My Room Allocation"
+            subtitle="Your current accommodation details"
+          />
+          <div className="p-5">
+            {loadingTenant ? (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                {[0, 1, 2, 3].map((i) => (
+                  <Skeleton key={i} className="h-20 rounded-xl" />
+                ))}
+              </div>
+            ) : tenantMissing || !tenantInfo ? (
+              <EmptyState
+                icon={Home}
+                title="No active room assigned yet"
+                description="Once administration completes your onboarding, your room, bed, and rent details will appear here."
+                className="py-8"
+              />
+            ) : (
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="p-4 rounded-xl bg-surface-muted/60 border border-line">
+                  <span className="text-xs font-medium text-ink-subtle block mb-1">Room Number</span>
+                  <span className="text-lg font-bold font-display text-ink tabular-nums">
+                    {tenantInfo.roomNumber ? `#${tenantInfo.roomNumber}` : 'Unassigned'}
+                  </span>
+                </div>
+
+                <div className="p-4 rounded-xl bg-surface-muted/60 border border-line">
+                  <span className="text-xs font-medium text-ink-subtle block mb-1">Bed Slot</span>
+                  <span className="text-lg font-bold font-display text-brand">
+                    {formatBedLabel(tenantInfo.bedNumber)}
+                  </span>
+                </div>
+
+                <div className="p-4 rounded-xl bg-surface-muted/60 border border-line">
+                  <span className="text-xs font-medium text-ink-subtle block mb-1">Monthly Rent</span>
+                  <span className="text-lg font-bold font-display text-emerald-600 dark:text-emerald-400 tabular-nums">
+                    {rentDisplay}
+                  </span>
+                </div>
+
+                <div className="p-4 rounded-xl bg-surface-muted/60 border border-line">
+                  <span className="text-xs font-medium text-ink-subtle block mb-1">Check-in Date</span>
+                  <span className="text-sm font-semibold text-ink">
+                    {tenantInfo.checkInDate ? formatDate(tenantInfo.checkInDate) : '—'}
+                  </span>
+                </div>
+              </div>
+            )}
           </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
-              <span className="text-[11px] text-slate-500 block mb-1">Room Number</span>
-              <span className="text-base font-bold text-slate-900 dark:text-slate-100">
-                #{tenantInfo?.roomNumber || user?.roomNumber || 'Assigned'}
-              </span>
-            </div>
-
-            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
-              <span className="text-[11px] text-slate-500 block mb-1">Bed Slot</span>
-              <span className="text-base font-bold text-indigo-500">
-                Bed {tenantInfo?.bedNumber || 'Assigned'}
-              </span>
-            </div>
-
-            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
-              <span className="text-[11px] text-slate-500 block mb-1">Monthly Base Rent</span>
-              <span className="text-base font-bold text-emerald-500">
-                ₹{tenantInfo?.monthlyRent || 'Standard'}
-              </span>
-            </div>
-
-            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
-              <span className="text-[11px] text-slate-500 block mb-1">Check-in Date</span>
-              <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                {tenantInfo?.checkInDate ? new Date(tenantInfo.checkInDate).toLocaleDateString() : 'Active Resident'}
-              </span>
-            </div>
-          </div>
-        </div>
+        </Card>
       )}
 
-      {/* 2-Column Section: Edit Profile & Change Password */}
+      {/* Personal Info & Password */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Form 1: Edit Profile Details */}
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm p-6 space-y-4">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-xl bg-indigo-500/10 text-indigo-500 border border-indigo-500/20">
-              <User className="w-5 h-5" />
-            </div>
-            <div>
-              <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">Personal Information</h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400">Update your contact details and emergency contact</p>
-            </div>
-          </div>
+        {/* Form 1: Profile Details */}
+        <Card className="flex flex-col">
+          <CardHeader
+            icon={User}
+            title="Personal Information"
+            subtitle="Keep your contact and emergency details up to date"
+          />
 
-          {profileSuccess && (
-            <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-xs text-emerald-600 dark:text-emerald-400 flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 shrink-0" />
-              <span>{profileSuccess}</span>
-            </div>
-          )}
+          <form onSubmit={handleProfileSubmit} className="p-5 flex-1 flex flex-col gap-4">
+            {profileError && (
+              <div
+                role="alert"
+                className="p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/25 text-xs text-rose-700 dark:text-rose-300 flex items-center gap-2"
+              >
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{profileError}</span>
+              </div>
+            )}
 
-          {profileError && (
-            <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-xs text-rose-500 flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>{profileError}</span>
-            </div>
-          )}
-
-          <form onSubmit={handleProfileSubmit} className="space-y-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Full Display Name *
-              </label>
-              <input
+            <FormField label="Full Display Name" required>
+              <Input
                 type="text"
                 required
+                minLength={2}
+                maxLength={100}
                 value={profileData.name}
-                onChange={(e) => setProfileData({ ...profileData, name: e.target.value })}
-                className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
+                onChange={(e) => setProfileData((prev) => ({ ...prev, name: e.target.value }))}
               />
-            </div>
+            </FormField>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Primary Phone Number
-              </label>
-              <input
+            <FormField label="Primary Phone Number">
+              <Input
                 type="tel"
+                maxLength={25}
+                placeholder="+91 98765 43210"
                 value={profileData.phone}
-                onChange={(e) => setProfileData({ ...profileData, phone: e.target.value })}
-                placeholder="+91 9876543210"
-                className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
+                onChange={(e) => setProfileData((prev) => ({ ...prev, phone: e.target.value }))}
               />
-            </div>
+            </FormField>
 
-            {/* Emergency Contact Group */}
-            <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 space-y-3">
-              <span className="text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider block">
-                Emergency Contact Person
-              </span>
+            <div className="p-4 rounded-xl bg-surface-muted/60 border border-line space-y-3">
+              <p className="text-[11px] font-bold text-ink-muted uppercase tracking-wider">
+                Emergency Contact
+              </p>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <div>
-                  <label className="text-[11px] text-slate-500 block mb-0.5">Name</label>
-                  <input
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <FormField label="Name">
+                  <Input
                     type="text"
+                    maxLength={100}
                     placeholder="Contact name"
                     value={profileData.emergencyContact.name}
-                    onChange={(e) => setProfileData({
-                      ...profileData,
-                      emergencyContact: { ...profileData.emergencyContact, name: e.target.value }
-                    })}
-                    className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
+                    onChange={(e) =>
+                      setProfileData((prev) => ({
+                        ...prev,
+                        emergencyContact: { ...prev.emergencyContact, name: e.target.value },
+                      }))
+                    }
+                    className="px-3 py-2 text-xs"
                   />
-                </div>
+                </FormField>
 
-                <div>
-                  <label className="text-[11px] text-slate-500 block mb-0.5">Phone</label>
-                  <input
+                <FormField label="Phone">
+                  <Input
                     type="tel"
+                    maxLength={25}
                     placeholder="+91..."
                     value={profileData.emergencyContact.phone}
-                    onChange={(e) => setProfileData({
-                      ...profileData,
-                      emergencyContact: { ...profileData.emergencyContact, phone: e.target.value }
-                    })}
-                    className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
+                    onChange={(e) =>
+                      setProfileData((prev) => ({
+                        ...prev,
+                        emergencyContact: { ...prev.emergencyContact, phone: e.target.value },
+                      }))
+                    }
+                    className="px-3 py-2 text-xs"
                   />
-                </div>
+                </FormField>
 
-                <div>
-                  <label className="text-[11px] text-slate-500 block mb-0.5">Relation</label>
-                  <input
+                <FormField label="Relation">
+                  <Input
                     type="text"
+                    maxLength={50}
                     placeholder="Parent / Guardian"
                     value={profileData.emergencyContact.relation}
-                    onChange={(e) => setProfileData({
-                      ...profileData,
-                      emergencyContact: { ...profileData.emergencyContact, relation: e.target.value }
-                    })}
-                    className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
+                    onChange={(e) =>
+                      setProfileData((prev) => ({
+                        ...prev,
+                        emergencyContact: { ...prev.emergencyContact, relation: e.target.value },
+                      }))
+                    }
+                    className="px-3 py-2 text-xs"
                   />
-                </div>
+                </FormField>
               </div>
             </div>
 
-            <button
-              type="submit"
-              disabled={savingProfile}
-              className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold transition-all shadow-md shadow-indigo-600/20 disabled:opacity-50 flex items-center justify-center gap-1.5"
-            >
+            <Button type="submit" size="md" loading={savingProfile} className="w-full mt-auto">
               <Save className="w-4 h-4" />
-              {savingProfile ? 'Saving Changes...' : 'Save Profile Changes'}
-            </button>
+              Save Profile Changes
+            </Button>
           </form>
-        </div>
+        </Card>
 
-        {/* Form 2: Change Password */}
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm p-6 space-y-4">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-xl bg-amber-500/10 text-amber-500 border border-amber-500/20">
-              <KeyRound className="w-5 h-5" />
-            </div>
-            <div>
-              <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">Security Credentials</h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400">Update your secret password regularly to keep your account safe</p>
-            </div>
-          </div>
+        {/* Form 2: Password */}
+        <Card className="flex flex-col">
+          <CardHeader
+            icon={KeyRound}
+            title="Security & Password"
+            subtitle="Update your password regularly to protect your account"
+          />
 
-          {passwordSuccess && (
-            <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-xs text-emerald-600 dark:text-emerald-400 flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 shrink-0" />
-              <span>{passwordSuccess}</span>
-            </div>
-          )}
+          <form onSubmit={handlePasswordSubmit} className="p-5 flex-1 flex flex-col gap-4">
+            {passwordSuccess && (
+              <div
+                role="status"
+                className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/25 text-xs text-emerald-700 dark:text-emerald-300 flex items-center gap-2"
+              >
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>Password updated successfully.</span>
+              </div>
+            )}
 
-          {passwordError && (
-            <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-xs text-rose-500 flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>{passwordError}</span>
-            </div>
-          )}
+            {passwordError && (
+              <div
+                role="alert"
+                className="p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/25 text-xs text-rose-700 dark:text-rose-300 flex items-center gap-2"
+              >
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{passwordError}</span>
+              </div>
+            )}
 
-          <form onSubmit={handlePasswordSubmit} className="space-y-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Current Password *
-              </label>
+            <FormField label="Current Password" required>
               <div className="relative">
-                <input
+                <Input
                   type={showCurrent ? 'text' : 'password'}
                   required
+                  autoComplete="current-password"
+                  maxLength={72}
                   value={passwordData.currentPassword}
-                  onChange={(e) => setPasswordData({ ...passwordData, currentPassword: e.target.value })}
+                  onChange={(e) =>
+                    setPasswordData((prev) => ({ ...prev, currentPassword: e.target.value }))
+                  }
                   placeholder="Enter current password"
-                  className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-sm text-slate-900 dark:text-slate-100 pr-10 focus:outline-none focus:border-indigo-500"
+                  className="pr-10"
                 />
                 <button
                   type="button"
-                  onClick={() => setShowCurrent(!showCurrent)}
-                  className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                  onClick={() => setShowCurrent((v) => !v)}
+                  aria-label={showCurrent ? 'Hide current password' : 'Show current password'}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-ink-subtle hover:text-ink"
                 >
                   {showCurrent ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
               </div>
-            </div>
+            </FormField>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                New Password *
-              </label>
+            <FormField label="New Password" required hint="Minimum 6 characters, different from current">
               <div className="relative">
-                <input
+                <Input
                   type={showNew ? 'text' : 'password'}
                   required
+                  autoComplete="new-password"
+                  minLength={6}
+                  maxLength={72}
                   value={passwordData.newPassword}
-                  onChange={(e) => setPasswordData({ ...passwordData, newPassword: e.target.value })}
-                  placeholder="Minimum 6 characters"
-                  className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-sm text-slate-900 dark:text-slate-100 pr-10 focus:outline-none focus:border-indigo-500"
+                  onChange={(e) =>
+                    setPasswordData((prev) => ({ ...prev, newPassword: e.target.value }))
+                  }
+                  placeholder="Create a strong password"
+                  className="pr-10"
                 />
                 <button
                   type="button"
-                  onClick={() => setShowNew(!showNew)}
-                  className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                  onClick={() => setShowNew((v) => !v)}
+                  aria-label={showNew ? 'Hide new password' : 'Show new password'}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-ink-subtle hover:text-ink"
                 >
                   {showNew ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
               </div>
-            </div>
+            </FormField>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Confirm New Password *
-              </label>
-              <input
-                type="password"
-                required
-                value={passwordData.confirmPassword}
-                onChange={(e) => setPasswordData({ ...passwordData, confirmPassword: e.target.value })}
-                placeholder="Re-type new password"
-                className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
-              />
-            </div>
+            <FormField label="Confirm New Password" required>
+              <div className="relative">
+                <Input
+                  type={showConfirm ? 'text' : 'password'}
+                  required
+                  autoComplete="new-password"
+                  minLength={6}
+                  maxLength={72}
+                  value={passwordData.confirmPassword}
+                  onChange={(e) =>
+                    setPasswordData((prev) => ({ ...prev, confirmPassword: e.target.value }))
+                  }
+                  placeholder="Re-enter new password"
+                  className="pr-10"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowConfirm((v) => !v)}
+                  aria-label={showConfirm ? 'Hide confirm password' : 'Show confirm password'}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-ink-subtle hover:text-ink"
+                >
+                  {showConfirm ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </FormField>
 
-            <button
-              type="submit"
-              disabled={savingPassword}
-              className="w-full py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold transition-all shadow-md shadow-amber-600/20 disabled:opacity-50 flex items-center justify-center gap-1.5"
-            >
+            <Button type="submit" size="md" loading={savingPassword} className="w-full mt-auto">
               <Lock className="w-4 h-4" />
-              {savingPassword ? 'Updating Password...' : 'Update Password'}
-            </button>
+              Update Password
+            </Button>
           </form>
-        </div>
+        </Card>
       </div>
     </div>
   );

@@ -1,6 +1,12 @@
 import mongoose from 'mongoose';
 
 const expenseSchema = new mongoose.Schema({
+  pgId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'PG',
+    required: [true, 'PG workspace ID is required'],
+    index: true
+  },
   category: { 
     type: String, 
     enum: {
@@ -41,6 +47,8 @@ const expenseSchema = new mongoose.Schema({
     trim: true 
   }
 }, { timestamps: true });
+
+expenseSchema.index({ pgId: 1, date: -1, category: 1 });
 
 export default mongoose.models.Expense || mongoose.model('Expense', expenseSchema);
 

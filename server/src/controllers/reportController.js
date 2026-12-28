@@ -1,3 +1,5 @@
+import mongoose from 'mongoose';
+import { summary, collected, monthBoundary, dayBoundary, isValidCalendarDate, receivedPaise, PG_TIMEZONE } from '../utils/billing.js';
 import Room from '../models/Room.js';
 import Invoice from '../models/Invoice.js';
 import Expense from '../models/Expense.js';
@@ -11,8 +13,11 @@ import { handleControllerError } from '../utils/sanitize.js';
 // @access  Private (Admin Only)
 export const getExecutiveSummary = async (req, res) => {
   try {
+    const pgId = req.pgId;
+    const pgObjectId = new mongoose.Types.ObjectId(pgId);
     // 1. Room Occupancy Aggregation Pipeline
     const [roomAgg] = await Room.aggregate([
+      { $match: { pgId: pgObjectId } },
       {
         $group: {
           _id: null,
@@ -30,28 +35,13 @@ export const getExecutiveSummary = async (req, res) => {
     const occupancyRate = totalBeds > 0 ? Number(((occupiedBeds / totalBeds) * 100).toFixed(1)) : 0;
 
     // 2. Invoices Financial Aggregation Pipeline
-    const invoiceAgg = await Invoice.aggregate([
-      {
-        $group: {
-          _id: '$status',
-          totalAmount: { $sum: '$totalAmount' },
-          count: { $sum: 1 }
-        }
-      }
-    ]);
-
-    let totalRevenue = 0;
-    let pendingDues = 0;
-    invoiceAgg.forEach(item => {
-      if (item._id === 'paid') {
-        totalRevenue += item.totalAmount;
-      } else {
-        pendingDues += item.totalAmount;
-      }
-    });
+    const [totals] = await Invoice.aggregate([{ $match: { pgId: pgObjectId } }, ...summary]);
+    const totalRevenue = totals?.revenue ?? 0;
+    const pendingDues = totals?.dues ?? 0;
 
     // 3. Expenses Aggregation Pipeline
     const [expenseAgg] = await Expense.aggregate([
+      { $match: { pgId: pgObjectId } },
       {
         $group: {
           _id: null,
@@ -66,6 +56,7 @@ export const getExecutiveSummary = async (req, res) => {
 
     // 4. Complaints Aggregation Pipeline
     const complaintAgg = await Complaint.aggregate([
+      { $match: { pgId: pgObjectId } },
       {
         $group: {
           _id: '$status',
@@ -85,8 +76,8 @@ export const getExecutiveSummary = async (req, res) => {
     const resolutionRate = totalComplaints > 0 ? Number(((resolvedComplaints / totalComplaints) * 100).toFixed(1)) : 100;
 
     // 5. Operations Count
-    const activeTenants = await Tenant.countDocuments({ status: 'active' });
-    const totalVisitorsLogged = await Visitor.countDocuments();
+    const activeTenants = await Tenant.countDocuments({ pgId, isActive: true, status: { $in: ['active','notice-period'] } });
+    const totalVisitorsLogged = await Visitor.countDocuments({ pgId });
 
     return res.json({
       success: true,
@@ -131,20 +122,34 @@ export const getFinancialReport = async (req, res) => {
     if (startDate || endDate) {
       let start, end;
       if (startDate) {
-        if (/^\d{4}-\d{2}$/.test(startDate)) {
+        if (typeof startDate !== 'string') {
+          return res.status(400).json({ success: false, message: 'Invalid startDate parameter' });
+        }
+        if (/^\d{4}-(0[1-9]|1[0-2])$/.test(startDate)) {
           const [y, m] = startDate.split('-').map(Number);
-          start = new Date(y, m - 1, 1, 0, 0, 0);
+          start = monthBoundary(y, m - 1);
+        } else if (isValidCalendarDate(startDate)) {
+          start = dayBoundary(startDate, false);
         } else {
-          start = new Date(startDate);
+          return res.status(400).json({ success: false, message: 'Invalid startDate format. Use YYYY-MM or YYYY-MM-DD.' });
         }
       }
       if (endDate) {
-        if (/^\d{4}-\d{2}$/.test(endDate)) {
-          const [y, m] = endDate.split('-').map(Number);
-          end = new Date(y, m, 0, 23, 59, 59, 999);
-        } else {
-          end = new Date(endDate);
+        if (typeof endDate !== 'string') {
+          return res.status(400).json({ success: false, message: 'Invalid endDate parameter' });
         }
+        if (/^\d{4}-(0[1-9]|1[0-2])$/.test(endDate)) {
+          const [y, m] = endDate.split('-').map(Number);
+          end = new Date(monthBoundary(y, m).getTime() - 1);
+        } else if (isValidCalendarDate(endDate)) {
+          end = dayBoundary(endDate, true);
+        } else {
+          return res.status(400).json({ success: false, message: 'Invalid endDate format. Use YYYY-MM or YYYY-MM-DD.' });
+        }
+      }
+
+      if (start && end && start > end) {
+        return res.status(400).json({ success: false, message: 'startDate must be on or before endDate' });
       }
 
       if (start) {
@@ -157,62 +162,117 @@ export const getFinancialReport = async (req, res) => {
       }
     }
 
-    const invoiceMatch = { status: 'paid' };
-    if (Object.keys(invDateFilter).length > 0) {
-      invoiceMatch.createdAt = invDateFilter;
-    }
+    const pgObjectId = new mongoose.Types.ObjectId(req.pgId);
+    const receipts = [
+      { $match: { pgId: pgObjectId, status: { $ne: 'cancelled' } } },
+      { $project: { entries: { $cond: [
+        { $gt: [{ $size: { $ifNull: ['$payments', []] } }, 0] },
+        '$payments',
+        { $cond: [{ $gt: [collected,0] },
+          [{ date: { $ifNull: ['$paidDate','$createdAt'] }, paise: { $multiply: [collected,100] } }], []] }
+      ] } } },
+      { $unwind: '$entries' },
+      ...(Object.keys(invDateFilter).length ? [{ $match: { 'entries.date': invDateFilter } }] : [])
+    ];
 
-    const expenseMatch = {};
+    const expenseMatch = { pgId: pgObjectId };
     if (Object.keys(expDateFilter).length > 0) {
       expenseMatch.date = expDateFilter;
     }
 
-    // 1. Revenue by Month Aggregation
-    const monthlyRevenue = await Invoice.aggregate([
-      { $match: invoiceMatch },
-      {
-        $group: {
-          _id: '$month',
-          revenue: { $sum: '$totalAmount' },
-          invoiceCount: { $sum: 1 }
-        }
-      },
-      { $sort: { _id: 1 } }
+    // 1. Revenue & Expense Aggregations (parallel)
+    const tz = PG_TIMEZONE();
+    const [monthlyRevenue, monthlyExpenses, expensesByCategory, revTotal, expTotal] = await Promise.all([
+      Invoice.aggregate([
+        ...receipts,
+        {
+          $group: {
+            _id: { $dateToString: { date: '$entries.date', format: '%Y-%m', timezone: tz } },
+            revenue: { $sum: { $divide: ['$entries.paise', 100] } },
+            invoiceCount: { $sum: 1 }
+          }
+        },
+        { $sort: { _id: 1 } }
+      ]),
+      Expense.aggregate([
+        ...(Object.keys(expenseMatch).length > 0 ? [{ $match: expenseMatch }] : []),
+        {
+          $group: {
+            _id: { $dateToString: { date: '$date', format: '%Y-%m', timezone: tz } },
+            expenses: { $sum: '$amount' }
+          }
+        },
+        { $sort: { _id: 1 } }
+      ]),
+      Expense.aggregate([
+        ...(Object.keys(expenseMatch).length > 0 ? [{ $match: expenseMatch }] : []),
+        {
+          $group: {
+            _id: '$category',
+            totalAmount: { $sum: '$amount' },
+            count: { $sum: 1 }
+          }
+        },
+        { $sort: { totalAmount: -1 } }
+      ]),
+      Invoice.aggregate([
+        ...receipts,
+        { $group: { _id: null, total: { $sum: { $divide: ['$entries.paise', 100] } } } }
+      ]),
+      Expense.aggregate([
+        ...(Object.keys(expenseMatch).length > 0 ? [{ $match: expenseMatch }] : []),
+        { $group: { _id: null, total: { $sum: '$amount' } } }
+      ])
     ]);
 
-    // 2. Expenses by Category Aggregation
-    const expensesByCategory = await Expense.aggregate([
-      ...(Object.keys(expenseMatch).length > 0 ? [{ $match: expenseMatch }] : []),
-      {
-        $group: {
-          _id: '$category',
-          totalAmount: { $sum: '$amount' },
-          count: { $sum: 1 }
-        }
-      },
-      { $sort: { totalAmount: -1 } }
+    const monthMap = new Map();
+    for (const row of monthlyRevenue) {
+      monthMap.set(row._id, { month: row._id, revenue: Math.round((row.revenue || 0) * 100) / 100, expenses: 0, invoiceCount: row.invoiceCount });
+    }
+    for (const row of monthlyExpenses) {
+      const existing = monthMap.get(row._id) || { month: row._id, revenue: 0, expenses: 0, invoiceCount: 0 };
+      existing.expenses = Math.round((row.expenses || 0) * 100) / 100;
+      monthMap.set(row._id, existing);
+    }
+    const monthlyBreakdown = [...monthMap.values()].sort((a, b) => a.month.localeCompare(b.month));
+
+    const totalRevenue = Math.round((revTotal[0]?.total || 0) * 100) / 100;
+    const totalExpenses = Math.round((expTotal[0]?.total || 0) * 100) / 100;
+    const netProfit = Math.round((totalRevenue - totalExpenses) * 100) / 100;
+
+    const dataLimit = limit ? Math.min(1000, Math.max(1, parseInt(limit, 10) || 200)) : 1000;
+    const page = Number(req.query.page ?? 1);
+    if (!Number.isSafeInteger(page) || page < 1 || page > 10000000)
+      return res.status(400).json({ success: false, message: 'Invalid report page' });
+    const offset = (page - 1) * dataLimit;
+    const invQuery = {
+      pgId: req.pgId,
+      ...(Object.keys(invDateFilter).length > 0 ? { $or: [{ createdAt: invDateFilter }, { 'payments.date': invDateFilter }, { paidDate: invDateFilter }] } : {})
+    };
+    const expQuery = {
+      pgId: req.pgId,
+      ...(Object.keys(expDateFilter).length > 0 ? { date: expDateFilter } : {})
+    };
+
+    const [invoiceRows, expenses, invoiceCount, expenseCount] = await Promise.all([
+      Invoice.find(invQuery).select('-paymentProof.screenshotUrl').sort({ createdAt: -1, _id: -1 }).skip(offset).limit(dataLimit),
+      Expense.find(expQuery).sort({ date: -1, _id: -1 }).skip(offset).limit(dataLimit).lean(),
+      Invoice.countDocuments(invQuery), Expense.countDocuments(expQuery)
     ]);
-
-    // 3. Totals
-    const [revTotal] = await Invoice.aggregate([
-      { $match: invoiceMatch },
-      { $group: { _id: null, total: { $sum: '$totalAmount' } } }
-    ]);
-    const [expTotal] = await Expense.aggregate([
-      ...(Object.keys(expenseMatch).length > 0 ? [{ $match: expenseMatch }] : []),
-      { $group: { _id: null, total: { $sum: '$amount' } } }
-    ]);
-
-    const totalRevenue = revTotal?.total || 0;
-    const totalExpenses = expTotal?.total || 0;
-    const netProfit = totalRevenue - totalExpenses;
-
-    const dataLimit = Math.min(500, Math.max(1, parseInt(limit, 10) || 200));
-    const invQuery = Object.keys(invDateFilter).length > 0 ? { createdAt: invDateFilter } : {};
-    const expQuery = Object.keys(expDateFilter).length > 0 ? { date: expDateFilter } : {};
-
-    const invoices = await Invoice.find(invQuery).sort({ createdAt: -1 }).limit(dataLimit);
-    const expenses = await Expense.find(expQuery).sort({ date: -1 }).limit(dataLimit);
+    const invoices = invoiceRows.map(row => {
+      const invoice = row.toJSON();
+      let entries = invoice.payments || [];
+      const paidVal = receivedPaise(invoice);
+      if (!entries.length && (invoice.status === 'paid' || paidVal > 0)) {
+        entries = [{ date: invoice.paidDate || invoice.createdAt, paise: invoice.status === 'paid' ? Math.round(invoice.totalAmount * 100) : paidVal }];
+      }
+      const received = invoice.status === 'cancelled' ? 0 : entries.reduce((sum, entry) => {
+        if ((invDateFilter.$gte && entry.date < invDateFilter.$gte) || (invDateFilter.$lte && entry.date > invDateFilter.$lte)) return sum;
+        return sum + entry.paise;
+      }, 0) / 100;
+      delete invoice.payments;
+      return { ...invoice, received };
+    });
 
     return res.json({
       success: true,
@@ -221,6 +281,8 @@ export const getFinancialReport = async (req, res) => {
         totalExpenses,
         netProfit,
         monthlyRevenue,
+        monthlyBreakdown,
+        pagination: { page, limit: dataLimit, invoiceCount, expenseCount, pages: Math.ceil(Math.max(invoiceCount, expenseCount) / dataLimit) },
         expensesByCategory,
         invoices,
         expenses
@@ -236,8 +298,10 @@ export const getFinancialReport = async (req, res) => {
 // @access  Private (Admin Only)
 export const getOccupancyReport = async (req, res) => {
   try {
+    const pgObjectId = new mongoose.Types.ObjectId(req.pgId);
     // Floor-wise Occupancy Pipeline
     const floorOccupancy = await Room.aggregate([
+      { $match: { pgId: pgObjectId } },
       {
         $group: {
           _id: '$floor',
@@ -249,8 +313,13 @@ export const getOccupancyReport = async (req, res) => {
       { $sort: { _id: 1 } }
     ]);
 
-    const rooms = await Room.find().sort({ floor: 1, roomNumber: 1 });
-    const tenants = await Tenant.find({ status: 'active' }).populate('roomId', 'roomNumber type');
+    const [rooms, tenants] = await Promise.all([
+      Room.find({ pgId: req.pgId }).sort({ floor: 1, roomNumber: 1 }).lean(),
+      Tenant.find({ pgId: req.pgId, isActive: true, status: { $in: ['active', 'notice-period'] } })
+        .select('-idProofNumber')
+        .populate('roomId', 'roomNumber type')
+        .lean()
+    ]);
 
     const roomBreakdown = rooms.map(r => {
       const rate = r.capacity > 0 ? Math.round(((r.occupiedBeds || 0) / r.capacity) * 100) : 0;

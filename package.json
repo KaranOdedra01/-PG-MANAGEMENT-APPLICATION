@@ -10,7 +10,14 @@
     "client": "npm --prefix client run dev",
     "client:build": "npm --prefix client run build",
     "seed": "npm --prefix server run seed",
-    "test": "npm --prefix server run test"
+    "test": "npm --prefix server run test",
+    "test:release": "node release-check.mjs",
+    "test:system": "npm run build && node system-check.mjs --browser",
+    "verify:backup": "node verify-backup.mjs",
+    "backup:windows": "node server/run-backup.js",
+    "check:target": "node server/prepare-db.js",
+    "prepare:target": "node server/prepare-db.js --apply",
+    "check:records": "node server/check-records.js"
   },
   "dependencies": {
     "@google/generative-ai": "^0.24.0",
@@ -21,9 +28,9 @@
     "express-rate-limit": "^7.5.0",
     "helmet": "^8.0.0",
     "jsonwebtoken": "^9.0.2",
-    "mongoose": "^8.9.5",
+    "mongoose": "^9.13.7",
     "morgan": "^1.10.0",
-    "zod": "^3.24.1"
+    "zod": "^4.6.7"
   },
   "keywords": [
     "pg-management",
@@ -35,5 +42,9 @@
     "mern"
   ],
   "author": "Karan Odedra",
-  "license": "MIT"
+  "license": "MIT",
+  "devDependencies": {
+    "mongodb-memory-server-core": "^12.1.0",
+    "playwright": "^1.66.1"
+  }
 }

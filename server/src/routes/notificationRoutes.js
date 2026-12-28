@@ -9,7 +9,7 @@ import { protect } from '../middleware/authMiddleware.js';
 const router = express.Router();
 
 router.get('/', protect, getNotifications);
-router.patch('/:id/read', protect, markNotificationAsRead);
 router.patch('/read-all', protect, markAllNotificationsAsRead);
+router.patch('/:id/read', protect, markNotificationAsRead);
 
 export default router;

@@ -1,3 +1,5 @@
+import mongoose from 'mongoose';
+import { summary, PG_TIMEZONE } from '../utils/billing.js';
 import Room from '../models/Room.js';
 import Invoice from '../models/Invoice.js';
 import Complaint from '../models/Complaint.js';
@@ -15,10 +17,13 @@ export const getDashboardStats = async (req, res) => {
   try {
     const role = req.user.role;
     const userId = req.user._id;
+    const pgId = req.pgId;
+    const pgObjectId = new mongoose.Types.ObjectId(pgId);
 
     if (role === 'admin') {
       // 1. Rooms & Occupancy Pipeline
       const [roomAgg] = await Room.aggregate([
+        { $match: { pgId: pgObjectId } },
         {
           $group: {
             _id: null,
@@ -47,26 +52,12 @@ export const getDashboardStats = async (req, res) => {
       };
 
       // 2. Financials Pipelines
-      const invoiceAgg = await Invoice.aggregate([
-        {
-          $group: {
-            _id: '$status',
-            total: { $sum: '$totalAmount' }
-          }
-        }
-      ]);
-
-      let totalRevenueCollected = 0;
-      let totalPendingDues = 0;
-      invoiceAgg.forEach(inv => {
-        if (inv._id === 'paid') {
-          totalRevenueCollected += inv.total;
-        } else {
-          totalPendingDues += inv.total;
-        }
-      });
+      const [totals] = await Invoice.aggregate([{ $match: { pgId: pgObjectId } }, ...summary]);
+      const totalRevenueCollected = totals?.revenue ?? 0;
+      const totalPendingDues = totals?.dues ?? 0;
 
       const [expenseAgg] = await Expense.aggregate([
+        { $match: { pgId: pgObjectId } },
         {
           $group: {
             _id: null,
@@ -85,11 +76,11 @@ export const getDashboardStats = async (req, res) => {
         totalTenants,
         totalStaff
       ] = await Promise.all([
-        Complaint.countDocuments(),
-        Complaint.countDocuments({ status: { $nin: ['resolved', 'closed'] } }),
-        Complaint.countDocuments({ priority: { $in: ['high', 'urgent'] }, status: { $nin: ['resolved', 'closed'] } }),
-        Tenant.countDocuments({ status: 'active', isActive: true }),
-        User.countDocuments({ role: 'staff', isActive: true })
+        Complaint.countDocuments({ pgId }),
+        Complaint.countDocuments({ pgId, status: { $nin: ['resolved', 'closed'] } }),
+        Complaint.countDocuments({ pgId, priority: { $in: ['high', 'urgent'] }, status: { $nin: ['resolved', 'closed'] } }),
+        Tenant.countDocuments({ pgId, status: { $in: ['active','notice-period'] }, isActive: true }),
+        User.countDocuments({ pgId, role: 'staff', isActive: true })
       ]);
 
       return res.json({
@@ -123,24 +114,28 @@ export const getDashboardStats = async (req, res) => {
     }
 
     if (role === 'tenant') {
-      const [tenant, myInvoices, myComplaints, latestNotices] = await Promise.all([
-        Tenant.findOne({ userId, isActive: true }),
-        Invoice.find({ tenantId: userId }).sort({ dueDate: -1 }).limit(10),
-        Complaint.find({ tenantId: userId }).sort({ createdAt: -1 }).limit(10),
-        Notice.find({ targetRoles: { $in: ['all', 'tenant'] } }).sort({ isPinned: -1, createdAt: -1 }).limit(3)
+      const [tenant, latestInvoice, invoiceTotals, totalComplaints, activeCount, latestNotices, invoiceCount] = await Promise.all([
+        Tenant.findOne({ pgId, userId, isActive: true, status: { $in: ['active', 'notice-period'] } }).select('roomId').lean(),
+        Invoice.findOne({ pgId, tenantId: userId, status: { $ne: 'cancelled' } })
+          .select('-paymentProof.screenshotUrl')
+          .sort({ dueDate: -1, createdAt: -1 }),
+        Invoice.aggregate([{ $match: { pgId: pgObjectId, tenantId: userId } }, ...summary]),
+        Complaint.countDocuments({ pgId, tenantId: userId }),
+        Complaint.countDocuments({ pgId, tenantId: userId, status: { $nin: ['resolved', 'closed'] } }),
+        Notice.find({ pgId, targetRoles: { $in: ['all', 'tenant'] } })
+          .select('-readBy')
+          .sort({ isPinned: -1, createdAt: -1 })
+          .limit(3)
+          .lean(),
+        Invoice.countDocuments({ pgId, tenantId: userId, status: { $ne: 'cancelled' } })
       ]);
 
-      const latestInvoice = myInvoices[0] || null;
-      const totalPending = myInvoices
-        .filter(i => i.status !== 'paid')
-        .reduce((s, i) => s + (i.totalAmount || 0), 0);
-
-      const activeCount = myComplaints.filter(c => c.status !== 'resolved' && c.status !== 'closed').length;
+      const totalPending = Math.round((invoiceTotals[0]?.dues ?? 0) * 100) / 100;
 
       let myRoom = null;
       const roomId = tenant?.roomId || req.user.roomId;
       if (roomId) {
-        myRoom = await Room.findById(roomId).select('roomNumber type floor rent amenities');
+        myRoom = await Room.findOne({ _id: roomId, pgId }).select('roomNumber type floor rent amenities').lean();
       }
 
       return res.json({
@@ -157,10 +152,10 @@ export const getDashboardStats = async (req, res) => {
           invoiceSummary: {
             latestInvoice,
             totalPending,
-            allPaid: myInvoices.length > 0 && myInvoices.every(i => i.status === 'paid')
+            allPaid: invoiceCount > 0 && totalPending === 0
           },
           complaints: {
-            totalRaised: myComplaints.length,
+            totalRaised: totalComplaints,
             activeCount
           },
           latestNotices
@@ -169,15 +164,21 @@ export const getDashboardStats = async (req, res) => {
     }
 
     if (role === 'staff') {
-      const [assignedComplaints, roomsUnderMaintenance, totalRooms] = await Promise.all([
-        Complaint.find({
-          $or: [
-            { assignedStaffId: userId },
-            { status: { $in: ['open', 'assigned', 'in-progress', 'waiting-for-parts'] } }
-          ]
-        }).sort({ priority: -1, createdAt: -1 }).limit(15),
-        Room.countDocuments({ status: 'maintenance' }),
-        Room.countDocuments()
+      const openFilter = { pgId, status: { $nin: ['resolved', 'closed'] } };
+      const staffFilter = {
+        ...openFilter,
+        $or: [{ assignedStaffId: userId }, { assignedStaffId: null }]
+      };
+      const [assignedTasks, myAssignedCount, highPriorityCount, roomsUnderMaintenance, totalRooms] = await Promise.all([
+        Complaint.find(staffFilter)
+          .select('-attachments')
+          .sort({ priorityRank: -1, createdAt: -1 })
+          .limit(5)
+          .lean(),
+        Complaint.countDocuments({ assignedStaffId: userId, ...openFilter }),
+        Complaint.countDocuments({ ...staffFilter, priority: { $in: ['high', 'urgent'] } }),
+        Room.countDocuments({ pgId, status: 'maintenance' }),
+        Room.countDocuments({ pgId })
       ]);
 
       return res.json({
@@ -185,9 +186,9 @@ export const getDashboardStats = async (req, res) => {
         data: {
           role: 'staff',
           maintenance: {
-            assignedTasks: assignedComplaints.length,
-            highPriority: assignedComplaints.filter(c => c.priority === 'high' || c.priority === 'urgent').length,
-            pendingTasks: assignedComplaints.slice(0, 5)
+            assignedTasks: myAssignedCount,
+            highPriority: highPriorityCount,
+            pendingTasks: assignedTasks
           },
           roomsUnderMaintenance,
           totalRooms
@@ -214,9 +215,16 @@ export const getRecentActivities = async (req, res) => {
       });
     }
 
-    const logs = await ActivityLog.find().sort({ createdAt: -1 }).limit(10);
+    const activityQuery = {
+      pgId: req.pgId,
+      ...(req.user.role === 'staff'
+        ? { action: { $nin: ['CREATE_USER', 'ACTIVATE_STAFF', 'DEACTIVATE_STAFF', 'UPDATE_PG_SETTINGS', 'REGISTER', 'DELETE_EXPENSE'] } }
+        : {})
+    };
+    const logs = await ActivityLog.find(activityQuery).sort({ createdAt: -1 }).limit(50).lean();
 
     if (logs && logs.length > 0) {
+      const tz = PG_TIMEZONE();
       const formatted = logs.map(l => {
         let tag = 'General';
         let type = 'system';
@@ -240,7 +248,7 @@ export const getRecentActivities = async (req, res) => {
           type,
           title: l.description,
           description: `By ${l.actor?.name || 'System'} (${l.actor?.role || 'system'})`,
-          timestamp: new Date(l.createdAt).toLocaleString(),
+          timestamp: new Date(l.createdAt).toLocaleString('en-IN', { timeZone: tz }),
           tag
         };
       });

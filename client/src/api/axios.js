@@ -30,3 +30,18 @@ api.interceptors.response.use(
 );
 
 export default api;
+
+// Lists used for local filtering and exports must include every page.
+api.getAll = async (url, config = {}) => {
+  const pageAt = page => api.get(url, { ...config, params: { ...config.params, limit: 100, page } });
+  const result = await pageAt(1);
+  const { pagination, data } = result.data;
+  if (!pagination) return result;
+  for (let page = 2; page <= pagination.pages; page++) {
+    const next = await pageAt(page);
+    data.push(...next.data.data);
+  }
+  if (data.length !== pagination.total || new Set(data.map(row => row._id)).size !== data.length)
+    throw new Error('List changed while loading. Refresh to retry.');
+  return result;
+};

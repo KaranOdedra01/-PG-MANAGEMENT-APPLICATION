@@ -1,6 +1,7 @@
 import Visitor from '../models/Visitor.js';
 import Tenant from '../models/Tenant.js';
 import Room from '../models/Room.js';
+import { getPropertyHour } from '../utils/billing.js';
 import { logActivity } from '../utils/activityLogger.js';
 import { isValidObjectId, escapeRegex, handleControllerError } from '../utils/sanitize.js';
 
@@ -14,15 +15,18 @@ export const getVisitors = async (req, res) => {
     const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 20));
     const skip = (page - 1) * limit;
 
-    const query = {};
+    const query = { pgId: req.pgId };
 
     if (status && status !== 'all') {
+      if (typeof status !== 'string' || !['inside', 'checked-out', 'expected'].includes(status)) {
+        return res.status(400).json({ success: false, message: 'Invalid visitor status filter' });
+      }
       query.status = status;
     }
-    if (type && type !== 'all') {
+    if (type && type !== 'all' && typeof type === 'string') {
       query.visitorType = { $regex: new RegExp(`^${escapeRegex(type.trim())}$`, 'i') };
     }
-    if (search) {
+    if (search && typeof search === 'string') {
       const q = escapeRegex(search.trim());
       query.$or = [
         { name: { $regex: q, $options: 'i' } },
@@ -33,11 +37,14 @@ export const getVisitors = async (req, res) => {
       ];
     }
 
-    const total = await Visitor.countDocuments(query);
-    const visitors = await Visitor.find(query)
-      .sort({ entryTime: -1 })
-      .skip(skip)
-      .limit(limit);
+    const [total, visitors] = await Promise.all([
+      Visitor.countDocuments(query),
+      Visitor.find(query)
+        .sort({ entryTime: -1, _id: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean()
+    ]);
 
     return res.json({
       success: true,
@@ -59,7 +66,7 @@ export const getVisitors = async (req, res) => {
 // @access  Private
 export const getActiveVisitors = async (req, res) => {
   try {
-    const inside = await Visitor.find({ status: 'inside' }).sort({ entryTime: -1 });
+    const inside = await Visitor.find({ pgId: req.pgId, status: 'inside' }).sort({ entryTime: -1 });
     const lateNight = inside.filter(v => v.isLateNight);
 
     return res.json({
@@ -89,29 +96,33 @@ export const checkinVisitor = async (req, res) => {
       });
     }
 
-    const currentHour = new Date().getHours();
-    const isLate = currentHour >= 21 || currentHour < 6; // 9:00 PM to 6:00 AM
+    const currentHour = getPropertyHour();
+    const isLate = currentHour >= 21 || currentHour < 6; // 9:00 PM to 6:00 AM property time
 
-    // 1. Authoritative Room & Host Tenant Verification
-    const roomExists = await Room.findOne({ roomNumber: roomNumber.trim().toUpperCase() });
+    const normalizedRoom = roomNumber.trim().toUpperCase();
+    // 1. Authoritative Room & Host Tenant Verification inside current PG
+    const roomExists = await Room.findOne({ pgId: req.pgId, roomNumber: normalizedRoom });
     if (!roomExists) {
       return res.status(400).json({
         success: false,
-        message: `Room #${roomNumber} does not exist in the hostel`
+        message: `Room #${roomNumber} does not exist in this hostel`
       });
     }
 
-    // Verify active tenant in that room
-    const hostTenant = await Tenant.findOne({ 
-      roomNumber: roomNumber.trim().toUpperCase(), 
-      status: 'active',
-      isActive: true 
-    });
+    // Verify active / notice-period tenant in that room (prefer matching tenantName if supplied)
+    const hostCandidates = await Tenant.find({
+      pgId: req.pgId,
+      roomNumber: normalizedRoom,
+      status: { $in: ['active', 'notice-period'] },
+      isActive: true
+    }).select('userId name').lean();
 
-    let hostTenantId = hostTenant ? hostTenant.userId : null;
-    let resolvedHostName = hostTenant ? hostTenant.name : (tenantName || `Resident of Room #${roomNumber}`);
+    const matchedHost = (tenantName && hostCandidates.find(h => h.name.toLowerCase() === tenantName.trim().toLowerCase())) || hostCandidates[0] || null;
+    const hostTenantId = matchedHost ? matchedHost.userId : null;
+    const resolvedHostName = matchedHost ? matchedHost.name : (tenantName || `Resident of Room #${normalizedRoom}`);
 
     const visitor = await Visitor.create({
+      pgId: req.pgId,
       name: name.trim(),
       phone: phone.trim(),
       visitorType,
@@ -155,7 +166,7 @@ export const checkoutVisitor = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Visitor entry not found' });
     }
 
-    const visitor = await Visitor.findById(id);
+    const visitor = await Visitor.findOne({ _id: id, pgId: req.pgId });
 
     if (!visitor) {
       return res.status(404).json({ success: false, message: 'Visitor entry not found' });
@@ -197,13 +208,15 @@ export const deleteVisitor = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Visitor not found' });
     }
 
-    const visitor = await Visitor.findById(id);
+    const visitor = await Visitor.findOne({ _id: id, pgId: req.pgId });
 
     if (!visitor) {
       return res.status(404).json({ success: false, message: 'Visitor not found' });
     }
 
-    await visitor.deleteOne();
+    visitor.archivedAt = new Date();
+    visitor.archivedBy = req.user._id;
+    await visitor.save();
 
     await logActivity({
       user: req.user,

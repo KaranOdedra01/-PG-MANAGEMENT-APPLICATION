@@ -1,6 +1,6 @@
 import Notice from '../models/Notice.js';
 import User from '../models/User.js';
-import Notification from '../models/Notification.js';
+import { saveAndNotify } from '../utils/outbox.js';
 import { logActivity } from '../utils/activityLogger.js';
 import { escapeRegex, isValidObjectId, handleControllerError } from '../utils/sanitize.js';
 
@@ -13,16 +13,25 @@ export const getNotices = async (req, res) => {
     const userRole = req.user.role;
 
     const query = {
+      pgId: req.pgId,
       targetRoles: { $in: ['all', userRole] }
     };
 
     if (category && category !== 'all') {
+      const allowed = ['maintenance', 'rules', 'events', 'emergency', 'general'];
+      if (typeof category !== 'string' || !allowed.includes(category.toLowerCase())) {
+        return res.status(400).json({ success: false, message: 'Invalid notice category filter' });
+      }
       query.category = category.toLowerCase();
     }
     if (priority && priority !== 'all') {
+      const allowed = ['low', 'medium', 'high', 'urgent'];
+      if (typeof priority !== 'string' || !allowed.includes(priority.toLowerCase())) {
+        return res.status(400).json({ success: false, message: 'Invalid notice priority filter' });
+      }
       query.priority = priority.toLowerCase();
     }
-    if (search) {
+    if (search && typeof search === 'string') {
       const q = escapeRegex(search);
       query.$or = [
         { title: { $regex: q, $options: 'i' } },
@@ -30,8 +39,18 @@ export const getNotices = async (req, res) => {
       ];
     }
 
-    // Pinned first, then newest
-    const notices = await Notice.find(query).sort({ isPinned: -1, createdAt: -1 });
+    // Pinned first, then newest (capped)
+    const rawNotices = await Notice.find(query).sort({ isPinned: -1, createdAt: -1 }).limit(100).lean();
+    const notices = userRole === 'tenant'
+      ? rawNotices.map(({ readBy = [], ...rest }) => {
+          const acknowledged = readBy.some(uid => String(uid) === String(req.user._id));
+          return {
+            ...rest,
+            readCount: readBy.length,
+            readBy: acknowledged ? [req.user._id] : []
+          };
+        })
+      : rawNotices.map(n => ({ ...n, readCount: n.readBy?.length || 0 }));
 
     return res.json({
       success: true,
@@ -53,10 +72,15 @@ export const getNoticeById = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Notice not found' });
     }
 
-    const notice = await Notice.findById(id);
+    const notice = await Notice.findOne({ _id: id, pgId: req.pgId });
 
     if (!notice) {
       return res.status(404).json({ success: false, message: 'Notice not found' });
+    }
+
+    const userRole = req.user.role;
+    if (!notice.targetRoles.includes('all') && !notice.targetRoles.includes(userRole)) {
+      return res.status(403).json({ success: false, message: 'Access denied to this notice' });
     }
 
     return res.json({
@@ -75,31 +99,26 @@ export const createNotice = async (req, res) => {
   try {
     const { title, content, category = 'general', priority = 'medium', targetRoles = ['all'], isPinned = false } = req.body;
 
-    const notice = await Notice.create({
+    const notice = new Notice({
+      pgId: req.pgId,
       title: title.trim(),
       content: content.trim(),
       category: category.toLowerCase(),
       priority: priority.toLowerCase(),
       targetRoles: Array.isArray(targetRoles) ? targetRoles : ['all'],
       postedBy: req.user.name || 'Admin',
+      createdBy: req.user._id,
       isPinned: Boolean(isPinned),
       readBy: []
     });
 
-    // Send in-app notification to targeted users
-    const roleFilter = targetRoles.includes('all') ? {} : { role: { $in: targetRoles } };
-    const targetUsers = await User.find(roleFilter);
-    for (const u of targetUsers) {
-      if (u._id.toString() !== req.user._id.toString()) {
-        await Notification.create({
-          recipient: u._id,
-          type: 'notice',
-          title: `Announcement: ${notice.title}`,
-          message: notice.content.substring(0, 100) + '...',
-          link: '/notices'
-        });
-      }
-    }
+    // Send in-app notification to targeted users in THIS PG only
+    const roleFilter = notice.targetRoles.includes('all') ? {} : { role: { $in: notice.targetRoles } };
+    const recipients = await User.find({ pgId: req.pgId, ...roleFilter, isActive: true, _id: { $ne: req.user._id } }).select('_id');
+    await saveAndNotify(notice, recipients.map(u => ({
+      recipient:u._id, type:'notice', title:'Announcement: ' + notice.title,
+      message:notice.content.substring(0,100), link:'/notices'
+    })));
 
     await logActivity({
       user: req.user,
@@ -131,7 +150,7 @@ export const updateNotice = async (req, res) => {
 
     const { title, content, category, priority, targetRoles, isPinned } = req.body;
 
-    const notice = await Notice.findById(id);
+    const notice = await Notice.findOne({ _id: id, pgId: req.pgId });
     if (!notice) {
       return res.status(404).json({ success: false, message: 'Notice not found' });
     }
@@ -175,20 +194,25 @@ export const acknowledgeNotice = async (req, res) => {
 
     const userId = req.user._id;
 
-    const notice = await Notice.findById(id);
+    const notice = await Notice.findOne({ _id: id, pgId: req.pgId });
     if (!notice) {
       return res.status(404).json({ success: false, message: 'Notice not found' });
     }
 
-    if (!notice.readBy.includes(userId)) {
-      notice.readBy.push(userId);
-      await notice.save();
+    if (!notice.targetRoles.includes('all') && !notice.targetRoles.includes(req.user.role)) {
+      return res.status(403).json({ success: false, message: 'Access denied to this notice' });
     }
+
+    const updatedNotice = await Notice.findOneAndUpdate(
+      { _id: id, pgId: req.pgId },
+      { $addToSet: { readBy: userId } },
+      { returnDocument: 'after' }
+    );
 
     return res.json({
       success: true,
       message: 'Notice acknowledged',
-      data: notice
+      data: updatedNotice
     });
   } catch (error) {
     return handleControllerError(res, error, 'Failed to acknowledge notice');
@@ -205,7 +229,7 @@ export const deleteNotice = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Notice not found' });
     }
 
-    const notice = await Notice.findById(id);
+    const notice = await Notice.findOne({ _id: id, pgId: req.pgId });
 
     if (!notice) {
       return res.status(404).json({ success: false, message: 'Notice not found' });

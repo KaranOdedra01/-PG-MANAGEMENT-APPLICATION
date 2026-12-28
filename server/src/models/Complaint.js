@@ -1,11 +1,20 @@
 import mongoose from 'mongoose';
 
+const PRIORITY_RANK = { low: 1, medium: 2, high: 3, urgent: 4 };
+
 const complaintSchema = new mongoose.Schema({
+  pgId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'PG',
+    required: [true, 'PG workspace ID is required'],
+    index: true
+  },
+  archivedAt: { type: Date, index: true },
+  archivedBy: mongoose.Schema.Types.ObjectId,
   ticketNumber: { 
     type: String, 
     unique: true, 
-    sparse: true,
-    index: true 
+    sparse: true 
   },
   tenantId: { 
     type: mongoose.Schema.Types.ObjectId, 
@@ -45,6 +54,11 @@ const complaintSchema = new mongoose.Schema({
     default: 'medium',
     index: true 
   },
+  priorityRank: {
+    type: Number,
+    default: 2,
+    index: true
+  },
   status: { 
     type: String, 
     enum: ['open', 'assigned', 'in-progress', 'waiting-for-parts', 'resolved', 'closed'], 
@@ -67,6 +81,7 @@ const complaintSchema = new mongoose.Schema({
   attachments: [{ type: String }]
 }, { 
   timestamps: true,
+  optimisticConcurrency: true,
   toJSON: { virtuals: true },
   toObject: { virtuals: true }
 });
@@ -79,11 +94,22 @@ complaintSchema.virtual('assignedTo').get(function() {
   return 'Unassigned';
 });
 
-complaintSchema.pre('save', function(next) {
+complaintSchema.pre('save', function() {
+  this.priorityRank = PRIORITY_RANK[this.priority] ?? 2;
   if (!this.ticketNumber) {
     this.ticketNumber = `TKT-${Date.now().toString(36).toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
   }
-  next();
 });
+
+complaintSchema.pre(['find','findOne','countDocuments'],function() {
+  this.where({archivedAt:null});
+});
+complaintSchema.pre('aggregate',function() {
+  this.pipeline().unshift({$match:{archivedAt:null}});
+});
+
+complaintSchema.index({ pgId: 1, archivedAt: 1, status: 1, priorityRank: -1, createdAt: -1 });
+complaintSchema.index({ pgId: 1, assignedStaffId: 1, status: 1, priorityRank: -1 });
+complaintSchema.index({ pgId: 1, tenantId: 1, createdAt: -1 });
 
 export default mongoose.models.Complaint || mongoose.model('Complaint', complaintSchema);

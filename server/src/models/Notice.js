@@ -1,6 +1,12 @@
 import mongoose from 'mongoose';
 
 const noticeSchema = new mongoose.Schema({
+  pgId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'PG',
+    required: [true, 'PG workspace ID is required'],
+    index: true
+  },
   title: { 
     type: String, 
     required: [true, 'Notice title is required'],
@@ -22,11 +28,18 @@ const noticeSchema = new mongoose.Schema({
     enum: ['low', 'medium', 'high', 'urgent'], 
     default: 'medium' 
   },
-  targetRoles: [{ 
-    type: String, 
-    enum: ['all', 'tenant', 'staff', 'admin'], 
-    default: 'all' 
-  }],
+  targetRoles: {
+    type: [{
+      type: String,
+      enum: ['all', 'tenant', 'staff', 'admin']
+    }],
+    default: ['all']
+  },
+  createdBy: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User',
+    default: null
+  },
   postedBy: { 
     type: String, 
     default: 'Admin',
@@ -42,6 +55,8 @@ const noticeSchema = new mongoose.Schema({
     ref: 'User' 
   }]
 }, { timestamps: true });
+
+noticeSchema.index({ pgId: 1, isPinned: -1, createdAt: -1 });
 
 export default mongoose.models.Notice || mongoose.model('Notice', noticeSchema);
 

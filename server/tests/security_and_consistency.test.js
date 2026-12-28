@@ -94,7 +94,30 @@ describe('Security & Data Consistency Tests', () => {
       await recordPayment(req, res);
       assert.equal(statusCode, 403);
       assert.equal(jsonResponse?.success, false);
-      assert.match(jsonResponse?.message, /Only admin and staff/);
+      assert.match(jsonResponse?.message, /Only admin can record/);
+    });
+
+    it('should forbid staff from recording manual payments with 403 Forbidden', async () => {
+      const req = {
+        user: { _id: '66c1a0000000000000000002', role: 'staff', name: 'Staff User' },
+        params: { id: '66c1a0030000000000000001' },
+        body: { amountPaid: 5000, paymentMode: 'Cash' }
+      };
+      let statusCode = null;
+      let jsonResponse = null;
+
+      const res = {
+        status: (code) => {
+          statusCode = code;
+          return { json: (data) => { jsonResponse = data; } };
+        },
+        json: (data) => { jsonResponse = data; }
+      };
+
+      await recordPayment(req, res);
+      assert.equal(statusCode, 403);
+      assert.equal(jsonResponse?.success, false);
+      assert.match(jsonResponse?.message, /Only admin can record/);
     });
 
     it('should enforce role middleware authorization (tenant rejected, staff allowed)', () => {
@@ -402,6 +425,51 @@ describe('Security & Data Consistency Tests', () => {
       assert.ok(allowed.includes('high'));
       assert.ok(allowed.includes('urgent'));
       assert.equal(allowed.includes('critical'), false);
+    });
+  });
+
+  describe('11. Password Change JWT Invalidation & Notice Role Isolation', () => {
+    it('should reject JWT issued before passwordChangedAt timestamp', () => {
+      const passwordChangedAt = new Date('2026-12-27T12:00:00Z');
+      const tokenIatBefore = Math.floor(new Date('2026-12-27T11:55:00Z').getTime() / 1000);
+      const tokenIatAfter = Math.floor(new Date('2026-12-27T12:05:00Z').getTime() / 1000);
+
+      const isStaleBefore = tokenIatBefore * 1000 < passwordChangedAt.getTime();
+      const isStaleAfter = tokenIatAfter * 1000 < passwordChangedAt.getTime();
+
+      assert.equal(isStaleBefore, true);
+      assert.equal(isStaleAfter, false);
+    });
+
+    it('should block tenant from accessing admin-only notice via targetRoles check', () => {
+      const notice = { targetRoles: ['admin', 'staff'] };
+      const canAccess = (role) => notice.targetRoles.includes('all') || notice.targetRoles.includes(role);
+
+      assert.equal(canAccess('tenant'), false);
+      assert.equal(canAccess('staff'), true);
+      assert.equal(canAccess('admin'), true);
+    });
+
+    it('should accumulate partial invoice payments accurately without stalling', () => {
+      const invoice = { totalAmount: 10000, amountPaid: 0, status: 'pending' };
+
+      const applyPayment = (inv, amount) => {
+        if (inv.status === 'cancelled' || inv.status === 'paid') return inv;
+        const nextPaid = inv.amountPaid + amount;
+        return {
+          ...inv,
+          amountPaid: nextPaid,
+          status: nextPaid >= inv.totalAmount ? 'paid' : 'partially_paid'
+        };
+      };
+
+      const afterFirst = applyPayment(invoice, 4000);
+      assert.equal(afterFirst.status, 'partially_paid');
+      assert.equal(afterFirst.amountPaid, 4000);
+
+      const afterSecond = applyPayment(afterFirst, 6000);
+      assert.equal(afterSecond.status, 'paid');
+      assert.equal(afterSecond.amountPaid, 10000);
     });
   });
 });

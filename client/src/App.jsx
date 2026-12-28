@@ -1,51 +1,73 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { MotionConfig } from 'framer-motion';
 import { ThemeProvider } from './context/ThemeContext';
 import { AuthProvider } from './context/AuthContext';
 import { SettingsProvider } from './context/SettingsContext';
+import { NotificationsProvider } from './context/NotificationsContext';
+import { ToastProvider } from './context/ToastContext';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { Layout } from './components/Layout';
-import { Login } from './pages/Login';
-import { Register } from './pages/Register';
-import { Unauthorized } from './pages/Unauthorized';
-import { DashboardOverview } from './pages/DashboardOverview';
-import { Rooms } from './pages/Rooms';
-import { Tenants } from './pages/Tenants';
-import { Invoices } from './pages/Invoices';
-import { Expenses } from './pages/Expenses';
-import { Complaints } from './pages/Complaints';
-import { Notices } from './pages/Notices';
-import { Mess } from './pages/Mess';
-import { Visitors } from './pages/Visitors';
-import { Reports } from './pages/Reports';
-import { Settings } from './pages/Settings';
-import { StaffManagement } from './pages/StaffManagement';
-import { Profile } from './pages/Profile';
-import { Notifications } from './pages/Notifications';
-import { MyTasks } from './pages/MyTasks';
+import { useAuth } from './context/AuthContext';
+
+const Landing = lazy(() => import('./pages/Landing').then(m => ({ default: m.Landing })));
+const Login = lazy(() => import('./pages/Login').then(m => ({ default: m.Login })));
+const Register = lazy(() => import('./pages/Register').then(m => ({ default: m.Register })));
+const Unauthorized = lazy(() => import('./pages/Unauthorized').then(m => ({ default: m.Unauthorized })));
+const DashboardOverview = lazy(() => import('./pages/DashboardOverview').then(m => ({ default: m.DashboardOverview })));
+const Rooms = lazy(() => import('./pages/Rooms').then(m => ({ default: m.Rooms })));
+const Tenants = lazy(() => import('./pages/Tenants').then(m => ({ default: m.Tenants })));
+const Invoices = lazy(() => import('./pages/Invoices').then(m => ({ default: m.Invoices })));
+const Expenses = lazy(() => import('./pages/Expenses').then(m => ({ default: m.Expenses })));
+const Complaints = lazy(() => import('./pages/Complaints').then(m => ({ default: m.Complaints })));
+const Notices = lazy(() => import('./pages/Notices').then(m => ({ default: m.Notices })));
+const Mess = lazy(() => import('./pages/Mess').then(m => ({ default: m.Mess })));
+const Visitors = lazy(() => import('./pages/Visitors').then(m => ({ default: m.Visitors })));
+const Reports = lazy(() => import('./pages/Reports').then(m => ({ default: m.Reports })));
+const Settings = lazy(() => import('./pages/Settings').then(m => ({ default: m.Settings })));
+const StaffManagement = lazy(() => import('./pages/StaffManagement').then(m => ({ default: m.StaffManagement })));
+const Profile = lazy(() => import('./pages/Profile').then(m => ({ default: m.Profile })));
+const Notifications = lazy(() => import('./pages/Notifications').then(m => ({ default: m.Notifications })));
+const MyTasks = lazy(() => import('./pages/MyTasks').then(m => ({ default: m.MyTasks })));
+
+const PageLoader = () => (
+  <div className="min-h-[60vh] flex items-center justify-center">
+    <div className="w-8 h-8 border-2 border-brand border-t-transparent rounded-full animate-spin" />
+  </div>
+);
+
+const HomeGate = () => {
+  const { user, loading } = useAuth();
+  if (loading) return <PageLoader />;
+  return user ? <Navigate to="/dashboard" replace /> : <Landing />;
+};
 
 export function App() {
   return (
+    <MotionConfig reducedMotion="user">
     <ThemeProvider>
       <AuthProvider>
         <SettingsProvider>
-          <BrowserRouter>
-        <Routes>
+          <NotificationsProvider>
+            <ToastProvider>
+              <BrowserRouter>
+              <Suspense fallback={<PageLoader />}>
+                <Routes>
           {/* Public Routes */}
+          <Route path="/" element={<HomeGate />} />
+          <Route path="/home" element={<Landing />} />
           <Route path="/login" element={<Login />} />
           <Route path="/register" element={<Register />} />
           <Route path="/unauthorized" element={<Unauthorized />} />
 
           {/* Protected Routes */}
           <Route
-            path="/"
             element={
               <ProtectedRoute allowedRoles={['admin', 'tenant', 'staff']}>
                 <Layout />
               </ProtectedRoute>
             }
           >
-            <Route index element={<Navigate to="/dashboard" replace />} />
             <Route path="dashboard" element={<DashboardOverview />} />
             
             {/* Module 3: Rooms */}
@@ -189,16 +211,20 @@ export function App() {
             />
 
             {/* Fallback */}
-            <Route path="*" element={<DashboardOverview />} />
+            <Route path="*" element={<Navigate to="/dashboard" replace />} />
           </Route>
 
           {/* Catch-all */}
           <Route path="*" element={<Navigate to="/login" replace />} />
-        </Routes>
-        </BrowserRouter>
+                </Routes>
+              </Suspense>
+              </BrowserRouter>
+            </ToastProvider>
+          </NotificationsProvider>
         </SettingsProvider>
       </AuthProvider>
     </ThemeProvider>
+    </MotionConfig>
   );
 }
 

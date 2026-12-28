@@ -1,6 +1,12 @@
 import mongoose from 'mongoose';
 
 const tenantSchema = new mongoose.Schema({
+  pgId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'PG',
+    required: [true, 'PG workspace ID is required'],
+    index: true
+  },
   userId: { 
     type: mongoose.Schema.Types.ObjectId, 
     ref: 'User', 
@@ -111,6 +117,11 @@ const tenantSchema = new mongoose.Schema({
     default: '',
     trim: true
   }
-}, { timestamps: true });
+}, { timestamps: true, optimisticConcurrency: true });
+tenantSchema.index({ userId: 1 }, { name: 'one_current_stay', unique: true,
+  partialFilterExpression: { isActive: true, status: { $in: ['active','notice-period'] } }
+});
+tenantSchema.index({ pgId: 1, isActive: 1, status: 1, createdAt: -1 });
+tenantSchema.index({ pgId: 1, roomId: 1, isActive: 1, status: 1 });
 
 export default mongoose.models.Tenant || mongoose.model('Tenant', tenantSchema);

@@ -16,7 +16,8 @@ import {
   generateMonthlyInvoicesSchema, 
   recordPaymentSchema,
   submitPaymentProofSchema,
-  reviewPaymentProofSchema
+  reviewPaymentProofSchema,
+  idParamsSchema
 } from '../validators/index.js';
 
 const router = express.Router();
@@ -25,9 +26,9 @@ router.get('/', protect, getInvoices);
 router.get('/:id', protect, getInvoiceById);
 router.post('/', protect, authorize('admin'), validate(createInvoiceSchema), createInvoice);
 router.post('/generate-monthly', protect, authorize('admin'), validate(generateMonthlyInvoicesSchema), generateMonthlyInvoices);
-router.patch('/:id/pay', protect, authorize('admin', 'staff'), validate(recordPaymentSchema), recordPayment);
-router.post('/:id/submit-proof', protect, authorize('tenant', 'admin', 'staff'), validate(submitPaymentProofSchema), submitPaymentProof);
-router.patch('/:id/review-proof', protect, authorize('admin', 'staff'), validate(reviewPaymentProofSchema), reviewPaymentProof);
-router.delete('/:id', protect, authorize('admin'), deleteInvoice);
+router.patch('/:id/pay', protect, authorize('admin'), validate(idParamsSchema, 'params'), validate(recordPaymentSchema), recordPayment);
+router.post('/:id/submit-proof', protect, authorize('tenant'), validate(idParamsSchema, 'params'), validate(submitPaymentProofSchema), submitPaymentProof);
+router.patch('/:id/review-proof', protect, authorize('admin'), validate(idParamsSchema, 'params'), validate(reviewPaymentProofSchema), reviewPaymentProof);
+router.delete('/:id', protect, authorize('admin'), validate(idParamsSchema, 'params'), deleteInvoice);
 
 export default router;

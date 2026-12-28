@@ -1,7 +1,7 @@
 # 🏠 PG Management System — Software Requirements Specification (SRS)
 
-> **Project:** PG Management System (MERN + Gemini AI)  
-> **Version:** 2.0 | **Date:** August 2026 | **Author:** Karan Odedra
+> **Project:** StayDesk — PG Management System (MERN + Gemini AI)  
+> **Version:** 2.1 | **Date:** December 2026 | **Author:** Karan Odedra
 
 ---
 
@@ -52,12 +52,12 @@ Google Gemini API (@google/generative-ai)
 
 | Layer | Technology |
 |---|---|
-| **Frontend** | React 19, Vite 8, Tailwind CSS, Lucide Icons, Axios, React Router DOM 7, jsPDF, jspdf-autotable |
+| **Frontend** | React 19, Vite 8, Tailwind CSS 3 (StayDesk semantic tokens), Recharts, Lucide Icons, Axios, React Router DOM 7, jsPDF, jspdf-autotable |
 | **Backend** | Node.js (v18+), Express.js 4, Mongoose 8, JWT, bcryptjs, Helmet, Express Rate Limit, Morgan |
-| **Validation** | Zod (Reusable request schemas) |
-| **Database** | MongoDB / MongoDB Atlas (Document DB with indexes, transactions & aggregations) |
-| **AI Integration** | Google Gemini API (`gemini-1.5-flash`) with dynamic database-backed context & PGSettings |
-| **Testing** | Node.js Test Runner (`node:test`), `node:assert`, Supertest |
+| **Validation** | Zod v3 (`.strict()` payload schemas, ObjectId params, calendar dates, safe image checks) |
+| **Database** | MongoDB Replica Set (transactions, outbox, compound indexes & aggregations) |
+| **AI Integration** | Optional Google Gemini API (`REMOTE_AI_ENABLED` gate) with local privacy-preserving account answers & `PGSettings` |
+| **Testing** | Node.js Test Runner (`node:test`), `node:assert`, Supertest, `mongodb-memory-server-core`, Playwright |
 
 ---
 
@@ -142,5 +142,8 @@ Google Gemini API (@google/generative-ai)
 2. **Environment Validation**: Startup sequence validates `JWT_SECRET`, `MONGO_URI`, `CLIENT_URL` and halts server on missing values.
 3. **No Hardcoded Secrets**: Removed all hardcoded JWT fallback keys across the entire codebase.
 4. **IDOR Guards**: Tenants can only read/mutate their own invoices, complaints, and profiles.
-5. **Rate Limiting**: Auth brute-force protection (30 req / 15 min), AI rate limit (30 req / min), general API limiter (500 req / 15 min).
-6. **Input Validation**: Zod schema validation on all incoming payload bodies and query parameters.
+5. **Rate Limiting & Body Caps**: Auth limiter (30 req / 15 min) on `/login`, `/register`, and `/change-password`; AI limiter (30 req / min) on `/api/ai/*`; general API limiter (500 req / 15 min); global JSON body cap `1mb` (`6mb` only on upload-capable `/api/invoices` and `/api/complaints`).
+6. **Input Validation & Uploads**: Zod `.strict()` schemas on `PGSettings`/`Profile`/priority, ObjectId params validation, magic-byte PNG/JPEG/WebP validation with 4 MB cap (`PAYMENT_PROOF_STORAGE=inline|local`), and screenshot stripping from list queries.
+7. **Financial Separation of Duties**: Manual payments and payment-proof reviews are admin-only (`staff` receives `403`), with `paymentProof.submittedBy` self-approval guard, integer-paise `payments[]` ledger, and cross-invoice UTR reuse prevention.
+8. **Resilience & Ops**: Dedicated `Outbox` model with lease lock, exponential backoff, dead-letter cap (10 attempts), background retry worker, DPAPI v2 gzip+SHA-256 backups (`server/backup-windows.js`), isolated restore + reconciliation (`verify-backup.mjs`), and root↔server dependency parity verification.
+9. **Export & Demo Safety**: CSV formula-injection neutralization (`csvExport.js`), `DEMO_MODE`-gated demo account endpoint (no client-bundle hardcoded passwords), and `PG_TIMEZONE`-aware billing/visitor/expense date math.
