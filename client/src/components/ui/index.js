@@ -19,6 +19,5 @@ export {
   StaggerGrid,
   StaggerItem,
   RevealSection,
-  AnimatedNumber,
   GlidingTabs,
 } from './Motion';

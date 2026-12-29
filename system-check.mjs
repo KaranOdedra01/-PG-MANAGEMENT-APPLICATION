@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import { MongoMemoryReplSet } from 'mongodb-memory-server-core';
 import {chromium} from 'playwright';
+import {checkPublicUI} from './ui-check.mjs';
 import {createRequire} from 'node:module';
 import {resolve} from 'node:path';
 const requireServer = createRequire(new URL('./server/package.json',import.meta.url));
@@ -103,6 +104,8 @@ try {
   await new Promise(ok=>http.once('listening',ok));
   browser=await chromium.launch({...(process.env.CI ? {} : {channel:'chrome'}),headless:true});
   const errors=[];
+  const capture = process.argv.includes('--capture');
+  await checkPublicUI(browser, 'http://127.0.0.1:' + http.address().port, capture);
   for(const [user,routes] of [[admin,'dashboard rooms tenants invoices expenses complaints notices mess visitors reports settings staff-management profile notifications'],[staff,'dashboard my-tasks'],[tenant,'dashboard invoices complaints mess profile']]){
    const page=await browser.newPage({viewport:{width:user===tenant?390:1366,height:850}});
    await page.addInitScript(data=>{localStorage.setItem('pg_auth_token',data.token);localStorage.setItem('pg_user_data',JSON.stringify(data));},{...user.toJSON(),token:token(user)});
@@ -112,6 +115,20 @@ try {
     await page.goto('http://127.0.0.1:'+http.address().port+'/'+route,{waitUntil:'networkidle'});
     assert.ok(page.url().endsWith('/'+route),page.url());
     assert.ok((await page.locator('body').innerText()).length>60,route);
+    if (capture && ['dashboard','rooms','invoices'].includes(route)) {
+      await page.screenshot({path:'../'+user.role+route+'.png',animations:'disabled'});
+    }
+    for (const width of [320, 390, 768, 1024, user===tenant ? 390 : 1366]) {
+      await page.setViewportSize({width, height:850});
+      const overflow = await page.locator('main').evaluate(el=>el.scrollWidth-el.clientWidth);
+      assert.ok(overflow <= 1, user.role + ' ' + route + ' overflow at ' + width);
+      const clipped = await page.locator('.status-filters').evaluateAll(groups =>
+        groups.some(group => group.scrollWidth > group.clientWidth + 1));
+      assert.ok(!clipped, route + ' clipped filters at ' + width);
+      if (capture && user===admin && width===320 && ['dashboard','rooms','invoices'].includes(route)) {
+        await page.screenshot({path:'../small-'+route+'.png',animations:'disabled'});
+      }
+    }
     async function download(button) {
       const [file]=await Promise.all([page.waitForEvent('download',{timeout:10000}),button.click()]);
       assert.equal(await file.failure(),null);

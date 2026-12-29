@@ -1,5 +1,5 @@
-import React, { useEffect, useState, useRef } from 'react';
-import { motion, useReducedMotion } from 'framer-motion';
+import React from 'react';
+import { motion } from 'framer-motion';
 import { cn } from '../../utils/cn';
 import { EASE_OUT, SPRING_SNAPPY } from './motionTokens';
 
@@ -61,55 +61,6 @@ export const RevealSection = ({ children, className, delay = 0 }) => (
     {children}
   </motion.div>
 );
-
-/**
- * Exact finite-duration cubic-out tween counter (450ms flat).
- * Guarantees crisp arrival on the exact numeric value with zero asymptotic drift.
- */
-export const AnimatedNumber = ({
-  value = 0,
-  duration = 450,
-  format = (v) => Math.round(v).toLocaleString('en-IN'),
-}) => {
-  const prefersReduced = useReducedMotion();
-  const target = Number.isFinite(Number(value)) ? Number(value) : 0;
-  const [display, setDisplay] = useState(() => format(prefersReduced ? target : 0));
-  const prevRef = useRef(prefersReduced ? target : 0);
-
-  useEffect(() => {
-    if (prefersReduced) {
-      prevRef.current = target;
-      setDisplay(format(target));
-      return;
-    }
-
-    const from = prevRef.current;
-    if (from === target) {
-      setDisplay(format(target));
-      return;
-    }
-
-    let rafId;
-    const start = performance.now();
-    const tick = (now) => {
-      const elapsed = now - start;
-      const t = Math.min(1, elapsed / duration);
-      const eased = 1 - Math.pow(1 - t, 3);
-      const current = from + (target - from) * eased;
-      setDisplay(format(t >= 1 ? target : current));
-      if (t < 1) {
-        rafId = requestAnimationFrame(tick);
-      } else {
-        prevRef.current = target;
-      }
-    };
-
-    rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
-  }, [target, duration, prefersReduced, format]);
-
-  return <span className="tabular-nums">{display}</span>;
-};
 
 /**
  * Segmented tabs with smooth Framer Motion layoutId gliding active indicator.

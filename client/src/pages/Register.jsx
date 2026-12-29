@@ -1,9 +1,10 @@
+import { AuthPanel } from '../components/AuthPanel';
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import api from '../api/axios';
-import { BRAND_NAME, BRAND_TAGLINE } from '../config/brand';
+import { BRAND_NAME } from '../config/brand';
 import { Button, FormField, Input, GlidingTabs } from '../components/ui';
 import {
   Building2,
@@ -18,18 +19,9 @@ import {
   CheckCircle2,
   KeyRound,
   MapPin,
-  ShieldCheck,
-  UtensilsCrossed,
-  Wrench,
   Sun,
   Moon,
 } from 'lucide-react';
-
-const PERKS = [
-  { icon: ShieldCheck, title: 'Strict Multi-PG Isolation', desc: 'Your residents, rooms, invoices, and staff are strictly separated by a unique PG Code.' },
-  { icon: Wrench, title: 'Maintenance Kanban & SLA', desc: 'Assign caretakers, track parts delays, and let residents confirm completed repairs.' },
-  { icon: UtensilsCrossed, title: 'Smart Mess & Rent Ledger', desc: 'Weekly menus, meal headcounts, UPI proof verification, and instant PDF receipts.' },
-];
 
 export const Register = () => {
   const [searchParams] = useSearchParams();
@@ -126,59 +118,8 @@ export const Register = () => {
 
   return (
     <div className="min-h-screen sd-ambient-canvas flex">
-      {/* Brand Showcase Panel */}
-      <div className="hidden lg:flex lg:w-[46%] relative bg-gradient-to-br from-[#0B1915] via-[#102E27] to-[#0D1E1A] text-white p-12 flex-col justify-between overflow-hidden">
-        <div className="absolute -top-24 -right-24 w-96 h-96 bg-[#2DA592]/25 rounded-full blur-[110px] pointer-events-none" />
-        <div className="absolute -bottom-32 -left-24 w-96 h-96 bg-[#E59C5A]/18 rounded-full blur-[110px] pointer-events-none" />
-
-        <Link to="/" className="relative z-10 inline-flex items-center gap-3 w-fit">
-          <div className="w-10 h-10 rounded-xl bg-white/10 backdrop-blur-md border border-white/15 flex items-center justify-center">
-            <Building2 className="w-5 h-5 text-[#F4C28E]" />
-          </div>
-          <div>
-            <span className="font-display font-extrabold text-lg tracking-tight block leading-none">{BRAND_NAME}</span>
-            <span className="text-xs text-[#9FE4D7]/85 block mt-1">{BRAND_TAGLINE}</span>
-          </div>
-        </Link>
-
-        <div className="relative z-10 max-w-md space-y-8">
-          <div>
-            <h1 className="font-display text-4xl font-extrabold tracking-tight leading-tight">
-              {mode === 'owner' ? 'Launch your PG workspace.' : 'Join your PG securely.'}
-            </h1>
-            <p className="mt-4 text-sm text-[#C4D3CC] leading-relaxed">
-              {mode === 'owner'
-                ? 'Set up your own isolated admin account and receive a unique PG Code to invite your caretakers and residents.'
-                : 'Enter the PG Code shared by your administrator. You will receive a globally unique Member ID so your stay never mixes with any other PG.'}
-            </p>
-          </div>
-
-          <div className="space-y-4">
-            {PERKS.map((perk) => {
-              const Icon = perk.icon;
-              return (
-                <div key={perk.title} className="flex items-start gap-3.5 p-3.5 rounded-2xl bg-white/[0.055] border border-white/10">
-                  <div className="w-9 h-9 rounded-xl bg-[#2DA592]/25 text-[#9FE4D7] flex items-center justify-center shrink-0">
-                    <Icon className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <h3 className="text-sm font-semibold text-white">{perk.title}</h3>
-                    <p className="text-xs text-[#C4D3CC] mt-0.5 leading-relaxed">{perk.desc}</p>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        <div className="relative z-10 flex items-center gap-2 text-xs text-[#9FE4D7]/85">
-          <CheckCircle2 className="w-4 h-4 text-[#5ECBB9]" />
-          <span>Every resident gets a unique Member ID (e.g. STAY01-T003)</span>
-        </div>
-      </div>
-
-      {/* Registration Form Panel */}
-      <div className="flex-1 flex flex-col justify-center px-5 pt-16 pb-10 sm:px-10 lg:py-10 lg:px-14 relative overflow-hidden">
+      <AuthPanel title={mode === 'owner' ? 'Give your PG a home online.' : 'Settle into your new home.'} />
+      <div className="flex-1 flex flex-col justify-center px-3 pt-16 pb-10 sm:px-10 lg:py-10 lg:px-14 relative overflow-hidden">
         <button
           type="button"
           onClick={toggleTheme}
@@ -187,15 +128,10 @@ export const Register = () => {
         >
           {isDark ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
         </button>
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -top-24 right-0 w-96 h-96 bg-brand/10 dark:bg-brand/14 rounded-full blur-[110px]"
-        />
-        <div className="relative z-10 w-full max-w-[460px] mx-auto bg-surface/95 backdrop-blur-xl border border-line dark:border-white/[0.08] rounded-3xl shadow-popover p-7 sm:p-8 sd-modal-in">
+
+        <div className="relative z-10 w-full max-w-[460px] mx-auto bg-surface border border-line dark:border-white/[0.08] rounded-3xl shadow-card p-5 sm:p-8 sd-modal-in">
           <Link to="/" className="lg:hidden inline-flex items-center gap-2.5 mb-5">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#0F6B5D] to-[#199481] flex items-center justify-center text-white shadow-sm">
-              <Building2 className="w-5 h-5" />
-            </div>
+            <img src="/favicon.svg" width="36" height="36" alt="" />
             <span className="font-display font-bold text-lg text-ink">{BRAND_NAME}</span>
           </Link>
 
@@ -211,9 +147,9 @@ export const Register = () => {
               ]}
             />
             <div>
-              <h2 className="font-display text-2xl font-bold text-ink tracking-[-0.03em]">
+              <h1 className="font-display text-2xl font-bold text-ink tracking-[-0.03em]">
                 {mode === 'owner' ? 'Register Your PG Property' : 'Resident Sign Up'}
-              </h2>
+              </h1>
               <p className="mt-1 text-xs sm:text-sm text-ink-muted">
                 {mode === 'owner'
                   ? 'Creates an isolated admin portal with your own PG Code.'

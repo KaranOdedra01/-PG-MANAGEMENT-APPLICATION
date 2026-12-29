@@ -2,14 +2,22 @@ import React, { useId } from 'react';
 import { cn } from '../../utils/cn';
 
 const inputBase =
-  'w-full bg-input-bg border border-line-strong/80 dark:border-white/[0.14] rounded-xl px-3.5 py-2.5 text-sm text-ink placeholder:text-ink-subtle/65 focus:outline-none focus:border-brand focus:ring-2 focus:ring-brand/20 transition-all duration-150 disabled:opacity-60 disabled:bg-surface-muted shadow-[inset_0_1px_2px_rgba(0,0,0,0.03)] dark:shadow-[inset_0_1px_2px_rgba(0,0,0,0.28)]';
+  'w-full bg-input-bg border border-[#8190ad] dark:border-[#788fb9] rounded-xl px-3.5 py-2.5 text-sm text-ink placeholder:text-ink-subtle focus:outline-none focus:border-brand focus:ring-2 focus:ring-brand/20 transition-all duration-150 disabled:opacity-60 disabled:bg-surface-muted shadow-[inset_0_1px_2px_rgba(0,0,0,0.03)] dark:shadow-[inset_0_1px_2px_rgba(0,0,0,0.28)]';
 
 export const FormField = ({ label, required, hint, error, className, children }) => {
   const autoId = useId();
-  const child = React.isValidElement(children)
-    ? React.cloneElement(children, { id: children.props.id || autoId })
-    : children;
-  const fieldId = React.isValidElement(children) ? children.props.id || autoId : autoId;
+  // Auth fields wrap their control in a div with a leading icon.
+  const wrapped = children?.type === 'div';
+  const nodes = wrapped ? React.Children.toArray(children.props.children) : [children];
+  const control = nodes.find(node => [Input, Select, Textarea, 'input', 'select', 'textarea'].includes(node?.type));
+  const fieldId = control?.props.id || autoId;
+  const linked = control && React.cloneElement(control, {
+    id: fieldId,
+    'aria-describedby': error || hint ? autoId + '-help' : control.props['aria-describedby'],
+  });
+  const child = wrapped
+    ? React.cloneElement(children, {}, nodes.map(node => node === control ? linked : node))
+    : linked || children;
 
   return (
     <div className={cn('space-y-1.5', className)}>
@@ -21,9 +29,9 @@ export const FormField = ({ label, required, hint, error, className, children })
       )}
       {child}
       {error ? (
-        <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400">{error}</p>
+        <p id={autoId + '-help'} className="text-[11px] font-medium text-rose-600 dark:text-rose-400">{error}</p>
       ) : hint ? (
-        <p className="text-[11px] text-ink-subtle">{hint}</p>
+        <p id={autoId + '-help'} className="text-[11px] text-ink-subtle">{hint}</p>
       ) : null}
     </div>
   );

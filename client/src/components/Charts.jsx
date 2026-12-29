@@ -1,9 +1,6 @@
 import React, { useId } from 'react';
 import {
   ResponsiveContainer,
-  PieChart,
-  Pie,
-  Cell,
   BarChart,
   Bar,
   AreaChart,
@@ -24,7 +21,7 @@ const TONE_HEX = {
 };
 
 /**
- * Theme-aware Recharts Donut chart for occupancy / collection ratios.
+ * Simple SVG ring for occupancy / collection ratios.
  */
 export const DonutChart = ({
   percentage = 0,
@@ -37,12 +34,7 @@ export const DonutChart = ({
 }) => {
   const clamped = Math.max(0, Math.min(100, Number(percentage) || 0));
   const fill = color || TONE_HEX[colorClass] || 'rgb(var(--color-brand))';
-  const data = [
-    { name: label, value: clamped },
-    { name: 'Remaining', value: Math.max(0, 100 - clamped) },
-  ];
-  const outerRadius = size / 2 - 4;
-  const innerRadius = Math.max(8, outerRadius - strokeWidth);
+  const radius = (size - strokeWidth) / 2 - 4;
 
   return (
     <div
@@ -51,34 +43,17 @@ export const DonutChart = ({
       role="img"
       aria-label={`${Math.round(clamped)}% ${label}${sublabel ? ` (${sublabel})` : ''}`}
     >
-      <ResponsiveContainer width="100%" height="100%">
-        <PieChart>
-          <Pie
-            data={data}
-            dataKey="value"
-            cx="50%"
-            cy="50%"
-            startAngle={90}
-            endAngle={-270}
-            innerRadius={innerRadius}
-            outerRadius={outerRadius}
-            stroke="none"
-            cornerRadius={clamped > 0 && clamped < 100 ? 6 : 0}
-            isAnimationActive={true}
-            animationDuration={700}
-            animationEasing="ease-out"
-          >
-            <Cell fill={fill} />
-            <Cell fill="rgb(var(--color-line) / 0.65)" />
-          </Pie>
-        </PieChart>
-      </ResponsiveContainer>
+      <svg width={size} height={size} fill="none" strokeWidth={strokeWidth} aria-hidden="true">
+        <circle cx="50%" cy="50%" r={radius} stroke="rgb(var(--color-line))" />
+        <circle cx="50%" cy="50%" r={radius} pathLength="100" stroke={fill}
+          strokeDasharray={clamped + ' 100'} transform={`rotate(-90 ${size/2} ${size/2})`} />
+      </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none">
         <span className="text-xl sm:text-2xl font-bold font-display text-ink tabular-nums leading-none">
           {Math.round(clamped)}%
         </span>
         <span className="text-[11px] font-medium text-ink-subtle mt-1 leading-none">{label}</span>
-        {sublabel && <span className="text-[10px] text-ink-subtle/80 mt-0.5 tabular-nums">{sublabel}</span>}
+        {sublabel && <span className="text-[10px] text-ink-subtle mt-0.5 tabular-nums">{sublabel}</span>}
       </div>
     </div>
   );
@@ -210,10 +185,10 @@ export const RevenueExpenseChart = ({ data = [], pendingByMonth = {}, height = 2
     <div className="space-y-2.5">
       <div className="flex flex-wrap items-center justify-end gap-4 text-xs text-ink-muted">
         <span className="inline-flex items-center gap-1.5">
-          <span className="w-2.5 h-2.5 rounded-full bg-[#0f8c6c]" /> Revenue
+          <span className="w-2.5 h-2.5 rounded-full bg-[#4465f6]" /> Revenue
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <span className="w-2.5 h-2.5 rounded-full bg-[#d96b43]" /> Expenses
+          <span className="w-2.5 h-2.5 rounded-full bg-[#ec6437]" /> Expenses
         </span>
         {hasOpenPeriod && (
           <span className="inline-flex items-center gap-1.5 text-amber-600 dark:text-amber-400">
@@ -226,11 +201,11 @@ export const RevenueExpenseChart = ({ data = [], pendingByMonth = {}, height = 2
           <BarChart data={normalized} margin={{ top: 8, right: 8, left: 0, bottom: 0 }} barGap={6}>
             <defs>
               <linearGradient id={`revGrad-${gradId}`} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#0f8c6c" stopOpacity={1} />
-                <stop offset="100%" stopColor="#0b6b54" stopOpacity={0.78} />
+                <stop offset="0%" stopColor="#4465f6" stopOpacity={1} />
+                <stop offset="100%" stopColor="#1c3ab6" stopOpacity={0.78} />
               </linearGradient>
               <linearGradient id={`expGrad-${gradId}`} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#d96b43" stopOpacity={1} />
+                <stop offset="0%" stopColor="#ec6437" stopOpacity={1} />
                 <stop offset="100%" stopColor="#b84c29" stopOpacity={0.78} />
               </linearGradient>
             </defs>
@@ -251,7 +226,7 @@ export const RevenueExpenseChart = ({ data = [], pendingByMonth = {}, height = 2
               width={52}
             />
             <Tooltip content={<CustomChartTooltip />} cursor={{ fill: 'rgb(var(--color-surface-muted) / 0.55)', radius: 8 }} />
-            <Bar dataKey="revenue" stackId="rev" name="Revenue" fill={`url(#revGrad-${gradId})`} radius={[8, 8, 2, 2]} maxBarSize={36} animationDuration={450} />
+            <Bar dataKey="revenue" stackId="rev" name="Revenue" fill={`url(#revGrad-${gradId})`} radius={[8, 8, 2, 2]} maxBarSize={36} isAnimationActive={false} />
             {normalized.some((r) => r.pendingBar > 0) && (
               <Bar
                 dataKey="pendingBar"
@@ -264,10 +239,10 @@ export const RevenueExpenseChart = ({ data = [], pendingByMonth = {}, height = 2
                 strokeWidth={1.5}
                 radius={[8, 8, 2, 2]}
                 maxBarSize={36}
-                animationDuration={450}
+                isAnimationActive={false}
               />
             )}
-            <Bar dataKey="expenses" name="Expenses" fill={`url(#expGrad-${gradId})`} radius={[8, 8, 2, 2]} maxBarSize={36} animationDuration={450} />
+            <Bar dataKey="expenses" name="Expenses" fill={`url(#expGrad-${gradId})`} radius={[8, 8, 2, 2]} maxBarSize={36} isAnimationActive={false} />
           </BarChart>
         </ResponsiveContainer>
       </div>
@@ -327,17 +302,17 @@ export const CashflowAreaChart = ({ data = [], pendingByMonth = {}, height = 220
             </p>
           </div>
           <span className="text-[11px] text-ink-subtle bg-surface-muted px-2.5 py-1 rounded-full border border-line">
-            Trend curve unlocks at 2+ months
+            Trends appear after two months
           </span>
         </div>
 
         <div className="space-y-3">
           {[
-            { label: 'Revenue Collected', value: single.revenue, bar: 'from-emerald-600 to-teal-500', text: 'text-emerald-700 dark:text-emerald-400' },
+            { label: 'Revenue Collected', value: single.revenue, bar: 'from-blue-700 to-blue-500', text: 'text-emerald-700 dark:text-emerald-400' },
             { label: 'Operating Expenses', value: single.expenses, bar: 'from-orange-600 to-amber-500', text: 'text-orange-700 dark:text-orange-400' },
           ].map((row) => {
             const maxVal = Math.max(single.revenue, single.expenses, 1);
-            const pct = Math.max(2, Math.round((row.value / maxVal) * 100));
+            const pct = (row.value / maxVal) * 100;
             return (
               <div key={row.label} className="space-y-1.5">
                 <div className="flex items-center justify-between text-xs">
@@ -376,12 +351,12 @@ export const CashflowAreaChart = ({ data = [], pendingByMonth = {}, height = 220
         <AreaChart data={chartData} margin={{ top: 10, right: 24, left: 0, bottom: 0 }}>
           <defs>
             <linearGradient id={`areaRev-${gradId}`} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="5%" stopColor="#0f8c6c" stopOpacity={0.28} />
-              <stop offset="95%" stopColor="#0f8c6c" stopOpacity={0.01} />
+              <stop offset="5%" stopColor="#4465f6" stopOpacity={0.28} />
+              <stop offset="95%" stopColor="#4465f6" stopOpacity={0.01} />
             </linearGradient>
             <linearGradient id={`areaExp-${gradId}`} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="5%" stopColor="#d96b43" stopOpacity={0.24} />
-              <stop offset="95%" stopColor="#d96b43" stopOpacity={0.01} />
+              <stop offset="5%" stopColor="#ec6437" stopOpacity={0.24} />
+              <stop offset="95%" stopColor="#ec6437" stopOpacity={0.01} />
             </linearGradient>
           </defs>
           <CartesianGrid strokeDasharray="3 4" vertical={false} stroke="rgb(var(--color-line))" strokeOpacity={0.75} />
@@ -406,12 +381,12 @@ export const CashflowAreaChart = ({ data = [], pendingByMonth = {}, height = 220
             type="monotone"
             dataKey="revenueSettled"
             name="Revenue"
-            stroke="#0f8c6c"
+            stroke="#4465f6"
             strokeWidth={2.5}
             fill={`url(#areaRev-${gradId})`}
             connectNulls={false}
             activeDot={{ r: 6, strokeWidth: 0 }}
-            animationDuration={450}
+            isAnimationActive={false}
           />
           {hasTrailingOpen && (
             <Area
@@ -440,18 +415,18 @@ export const CashflowAreaChart = ({ data = [], pendingByMonth = {}, height = 220
                 return <g key={`empty-dot-${dotProps.index}`} />;
               }}
               activeDot={{ r: 5, fill: '#f59e0b', strokeWidth: 0 }}
-              animationDuration={450}
+              isAnimationActive={false}
             />
           )}
           <Area
             type="monotone"
             dataKey="expenses"
             name="Expenses"
-            stroke="#d96b43"
+            stroke="#ec6437"
             strokeWidth={2.2}
             fill={`url(#areaExp-${gradId})`}
             activeDot={{ r: 6, strokeWidth: 0 }}
-            animationDuration={450}
+            isAnimationActive={false}
           />
         </AreaChart>
       </ResponsiveContainer>
@@ -504,7 +479,7 @@ export const CategoryBreakdownChart = ({ data = [], height = 240 }) => {
             width={92}
           />
           <Tooltip content={<CustomChartTooltip />} cursor={{ fill: 'rgb(var(--color-surface-muted) / 0.55)', radius: 6 }} />
-          <Bar dataKey="value" name="Amount" fill={`url(#catGrad-${gradId})`} radius={[0, 8, 8, 0]} maxBarSize={22} animationDuration={450} />
+          <Bar dataKey="value" name="Amount" fill={`url(#catGrad-${gradId})`} radius={[0, 8, 8, 0]} maxBarSize={22} isAnimationActive={false} />
         </BarChart>
       </ResponsiveContainer>
     </div>

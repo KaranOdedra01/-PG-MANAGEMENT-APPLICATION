@@ -1,15 +1,15 @@
 import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
-import { MotionConfig } from 'framer-motion';
+
 import { ThemeProvider } from './context/ThemeContext';
 import { AuthProvider } from './context/AuthContext';
 import { SettingsProvider } from './context/SettingsContext';
 import { NotificationsProvider } from './context/NotificationsContext';
 import { ToastProvider } from './context/ToastContext';
 import { ProtectedRoute } from './components/ProtectedRoute';
-import { Layout } from './components/Layout';
 import { useAuth } from './context/AuthContext';
 
+const Layout = lazy(() => import('./components/Layout'));
 const Landing = lazy(() => import('./pages/Landing').then(m => ({ default: m.Landing })));
 const Login = lazy(() => import('./pages/Login').then(m => ({ default: m.Login })));
 const Register = lazy(() => import('./pages/Register').then(m => ({ default: m.Register })));
@@ -44,7 +44,6 @@ const HomeGate = () => {
 
 export function App() {
   return (
-    <MotionConfig reducedMotion="user">
     <ThemeProvider>
       <AuthProvider>
         <SettingsProvider>
@@ -224,7 +223,6 @@ export function App() {
         </SettingsProvider>
       </AuthProvider>
     </ThemeProvider>
-    </MotionConfig>
   );
 }
 

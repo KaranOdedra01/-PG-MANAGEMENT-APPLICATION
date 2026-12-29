@@ -419,6 +419,7 @@ export const Invoices = () => {
           />
           <GlidingTabs
             layoutId="invoices-status-tab"
+            className="status-filters invoice-filters"
             value={statusFilter}
             onChange={(val) => { setStatusFilter(val); setCurrentPage(1); }}
             items={[

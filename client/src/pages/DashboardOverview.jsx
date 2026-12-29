@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { House } from '../components/House';
 import { Link } from 'react-router-dom';
-import { motion } from 'framer-motion';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import api from '../api/axios';
@@ -19,7 +19,6 @@ import {
   ErrorState,
   StaggerGrid,
   StaggerItem,
-  EASE_OUT,
 } from '../components/ui';
 import {
   BedDouble,
@@ -58,6 +57,8 @@ const getActivityIcon = (text = '') => {
   }
   return { icon: Settings, tone: 'bg-surface-muted text-ink-muted' };
 };
+
+const countLabel = (n, unit) => n + ' ' + unit + (n === 1 ? '' : 's');
 
 export const DashboardOverview = () => {
   const { user } = useAuth();
@@ -131,59 +132,62 @@ export const DashboardOverview = () => {
 
   return (
     <div className="space-y-5">
-      <PageHeader
-        badge={`${role} workspace`}
-        title={`${greeting}, ${user?.name?.split(' ')[0] || 'there'}`}
-        subtitle={
-          role === 'admin'
-            ? 'Live occupancy, rent collection, cashflow trends, and property activity.'
-            : role === 'tenant'
-            ? 'Your assigned room, outstanding rent balance, and recent notices.'
-            : 'Maintenance queue, room readiness, and assigned property tasks.'
-        }
-        actions={
-          <div className="flex flex-wrap items-center gap-2">
-            {user?.pgCode && (
-              <Button
-                variant="secondary"
-                size="sm"
-                className="lg:hidden"
-                onClick={() => {
-                  navigator.clipboard?.writeText(user.pgCode).then(() => toast.success(`Copied PG Code: ${user.pgCode}`)).catch(() => {});
-                }}
-                title="Copy PG invite code"
-              >
-                <KeyRound className="w-3.5 h-3.5 text-accent" />
-                <span className="font-mono">{user.pgCode}</span>
-                <Copy className="w-3 h-3 text-ink-subtle" />
+      <div className="welcome">
+        <House/>
+        <PageHeader
+          badge={`${role} workspace`}
+          title={`${greeting}, ${user?.name?.split(' ')[0] || 'there'}`}
+          subtitle={
+            role === 'admin'
+              ? 'Review occupancy, payments and open repairs.'
+              : role === 'tenant'
+              ? 'Your assigned room, outstanding rent balance, and recent notices.'
+              : 'Maintenance queue, room readiness, and assigned property tasks.'
+          }
+          actions={
+            <div className="flex flex-wrap items-center gap-2">
+              {user?.pgCode && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  className="lg:hidden"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(user.pgCode).then(() => toast.success(`Copied PG Code: ${user.pgCode}`)).catch(() => {});
+                  }}
+                  title="Copy PG invite code"
+                >
+                  <KeyRound className="w-3.5 h-3.5 text-accent" />
+                  <span className="font-mono">{user.pgCode}</span>
+                  <Copy className="w-3 h-3 text-ink-subtle" />
+                </Button>
+              )}
+              <Button variant="secondary" onClick={fetchDashboardData} loading={refreshing}>
+                <RefreshCw className="w-3.5 h-3.5" />
+                Refresh
               </Button>
-            )}
-            <Button variant="secondary" onClick={fetchDashboardData} loading={refreshing}>
-              <RefreshCw className="w-3.5 h-3.5" />
-              Refresh
-            </Button>
-          </div>
-        }
-      />
+            </div>
+          }
+        />
+      </div>
 
       {error && <ErrorState message={error} onRetry={fetchDashboardData} />}
 
       {/* ==================== ADMIN VIEW ==================== */}
       {role === 'admin' && stats && (
         <>
-          <StaggerGrid className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+          <StaggerGrid className="overview grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
             <StaggerItem>
               <StatCard
                 label="Occupancy Rate"
                 numericValue={stats.occupancy.occupancyRate}
                 formatValue={(v) => `${Math.round(v)}%`}
-                hint={`${stats.occupancy.occupiedBeds} of ${stats.occupancy.totalBeds} beds filled`}
+                hint={`${stats.occupancy.occupiedBeds} of ${countLabel(stats.occupancy.totalBeds, 'bed')} filled`}
                 icon={BedDouble}
                 tone="brand"
                 footer={
                   <>
-                    <span>{stats.occupancy.availableBeds} vacant across {stats.occupancy.totalRooms} rooms</span>
-                    <Link to="/rooms" className="text-brand font-semibold inline-flex items-center gap-0.5 hover:underline">
+                    <span>{stats.occupancy.availableBeds} vacant across {countLabel(stats.occupancy.totalRooms, 'room')}</span>
+                    <Link to="/rooms" className="text-brand-text font-semibold inline-flex items-center gap-0.5 hover:underline">
                       View <ArrowUpRight className="w-3 h-3" />
                     </Link>
                   </>
@@ -220,7 +224,7 @@ export const DashboardOverview = () => {
                 tone="warning"
                 footer={
                   <>
-                    <span>{stats.totalTenants} active residents</span>
+                    <span>{countLabel(stats.totalTenants, 'active resident')}</span>
                     <Link to="/invoices" className="text-brand font-semibold inline-flex items-center gap-0.5 hover:underline">
                       Invoices <ArrowUpRight className="w-3 h-3" />
                     </Link>
@@ -239,7 +243,7 @@ export const DashboardOverview = () => {
                 tone="danger"
                 footer={
                   <>
-                    <span>{stats.complaints.total} total tickets</span>
+                    <span>{countLabel(stats.complaints.total, 'total ticket')}</span>
                     <Link to="/complaints" className="text-brand font-semibold inline-flex items-center gap-0.5 hover:underline">
                       Review <ArrowUpRight className="w-3 h-3" />
                     </Link>
@@ -260,10 +264,10 @@ export const DashboardOverview = () => {
                   cashflow.length >= 2 ? (
                     <div className="flex items-center gap-3 text-[11px] font-medium text-ink-muted">
                       <span className="inline-flex items-center gap-1.5">
-                        <span className="w-2 h-2 rounded-full bg-[#0f8c6c]" /> Revenue
+                        <span className="w-2 h-2 rounded-full bg-[#4465f6]" /> Revenue
                       </span>
                       <span className="inline-flex items-center gap-1.5">
-                        <span className="w-2 h-2 rounded-full bg-[#d96b43]" /> Expenses
+                        <span className="w-2 h-2 rounded-full bg-[#ec6437]" /> Expenses
                       </span>
                       {cashflow.length >= 2 && cashflow[cashflow.length - 1]?.revenue === 0 && (cashflow[cashflow.length - 1]?.invoiceCount ?? 0) === 0 && (
                         <span className="inline-flex items-center gap-1.5 text-amber-600 dark:text-amber-400">
@@ -280,8 +284,8 @@ export const DashboardOverview = () => {
             </Card>
 
             <Card className="lg:col-span-5 flex flex-col">
-              <CardHeader title="Inventory by Type" subtitle={`${stats.occupancy.totalBeds} registered beds`} icon={Layers} />
-              <div className="p-5 flex-1 flex items-center gap-5">
+              <CardHeader title="Inventory by Type" subtitle={countLabel(stats.occupancy.totalBeds, 'registered bed')} icon={Layers} />
+              <div className="inventory-detail p-5 flex-1 flex items-center gap-5">
                 <DonutChart
                   percentage={stats.occupancy.occupancyRate}
                   label="Occupied"
@@ -300,7 +304,7 @@ export const DashboardOverview = () => {
                   const totalUnits = items.reduce((s, x) => s + x.count, 0) || 1;
                   return (
                     <div className="space-y-3 flex-1 min-w-0">
-                      {items.map((item, idx) => {
+                      {items.map((item) => {
                         const pct = Math.round((item.count / totalUnits) * 100);
                         return (
                           <div key={item.key}>
@@ -309,10 +313,7 @@ export const DashboardOverview = () => {
                               <span className="font-semibold text-ink tabular-nums">{item.count} ({pct}%)</span>
                             </div>
                             <div className="h-2 rounded-full bg-surface-muted overflow-hidden">
-                              <motion.div
-                                initial={{ width: 0 }}
-                                animate={{ width: `${pct}%` }}
-                                transition={{ duration: 0.6, delay: 0.15 + idx * 0.06, ease: EASE_OUT }}
+                              <div style={{ width: pct + '%' }}
                                 className={`h-full rounded-full ${item.bar}`}
                               />
                             </div>

@@ -1,6 +1,6 @@
 import React from 'react';
 import { cn } from '../../utils/cn';
-import { AnimatedNumber } from './Motion';
+
 
 export const Card = ({ className, children, hover = false, ...props }) => (
   <div
@@ -16,16 +16,16 @@ export const Card = ({ className, children, hover = false, ...props }) => (
 );
 
 export const CardHeader = ({ className, title, subtitle, icon: Icon, actions }) => (
-  <div className={cn('px-5 py-4 border-b border-line flex items-center justify-between gap-3', className)}>
-    <div className="flex items-center gap-3 min-w-0">
+  <div className={cn('px-5 py-4 border-b border-line flex flex-wrap items-center justify-between gap-3', className)}>
+    <div className="flex items-center gap-3 min-w-0 max-w-full">
       {Icon && (
         <div className="w-8 h-8 rounded-lg bg-brand-soft text-brand-text ring-1 ring-inset ring-brand/20 flex items-center justify-center shrink-0">
           <Icon className="w-4 h-4" />
         </div>
       )}
       <div className="min-w-0">
-        <h3 className="text-sm font-semibold text-ink truncate">{title}</h3>
-        {subtitle && <p className="text-xs text-ink-subtle truncate mt-0.5">{subtitle}</p>}
+        <h3 className="text-base font-bold text-ink">{title}</h3>
+        {subtitle && <p className="text-xs text-ink-subtle mt-0.5">{subtitle}</p>}
       </div>
     </div>
     {actions && <div className="flex items-center gap-2 shrink-0">{actions}</div>}
@@ -73,20 +73,20 @@ export const StatCard = ({
   const style = STAT_TONES[tone] || STAT_TONES.brand;
 
   return (
-    <Card hover className={cn('group relative overflow-hidden p-3.5 sm:p-5 flex flex-col justify-between gap-3', className)}>
+    <Card data-tone={tone} className={cn('metric group relative overflow-hidden p-3.5 sm:p-5 flex flex-col justify-between gap-3', className)}>
       <span
         aria-hidden="true"
         className={cn(
-          'pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300',
+          'pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r via-transparent to-transparent opacity-100 transition-opacity duration-300',
           style.glow
         )}
       />
       <div className="flex items-start justify-between gap-2 sm:gap-3">
         <div className="min-w-0 flex-1">
-          <p className="text-[10px] sm:text-[11px] font-semibold text-ink-subtle uppercase tracking-wide sm:tracking-wider leading-snug break-words">{label}</p>
-          <p className="mt-1.5 sm:mt-2 text-2xl sm:text-[28px] font-bold font-display text-ink tabular-nums tracking-[-0.03em] truncate leading-tight">
+          <p className="text-[11px] sm:text-xs font-semibold text-ink-subtle uppercase tracking-wide sm:tracking-wider leading-snug break-words">{label}</p>
+          <p className="mt-1.5 sm:mt-2 text-2xl sm:text-[28px] font-bold font-display text-ink tabular-nums tracking-[-0.03em] break-words leading-tight">
             {numericValue !== undefined ? (
-              <AnimatedNumber value={numericValue} format={formatValue} />
+              (formatValue ? formatValue(numericValue) : Number(numericValue).toLocaleString('en-IN'))
             ) : (
               value
             )}
@@ -109,18 +109,18 @@ export const StatCard = ({
 };
 
 export const PageHeader = ({ badge, title, subtitle, actions, className }) => (
-  <div className={cn('flex flex-col sm:flex-row sm:items-end justify-between gap-4', className)}>
+  <div className={cn('page-heading flex flex-col lg:flex-row lg:flex-wrap lg:items-center justify-between gap-4', className)}>
     <div className="min-w-0">
       {badge && (
-        <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-widest text-brand-text bg-brand-soft ring-1 ring-inset ring-brand/20 px-2.5 py-0.5 rounded-full mb-2.5">
+        <span className="inline-flex items-center gap-1.5 section-mark text-[11px] font-bold uppercase tracking-widest text-brand-text mb-2">
           {badge}
         </span>
       )}
-      <h1 className="text-2xl sm:text-[30px] font-bold font-display text-ink tracking-[-0.03em] leading-tight">
+      <h1 className="text-2xl sm:text-[32px] font-extrabold font-display text-ink tracking-[-0.03em] leading-tight">
         {title}
       </h1>
       {subtitle && <p className="text-sm text-ink-muted mt-1.5 max-w-2xl leading-relaxed">{subtitle}</p>}
     </div>
-    {actions && <div className="flex flex-wrap items-center gap-2.5 shrink-0">{actions}</div>}
+    {actions && <div className="flex flex-wrap items-center gap-2.5 min-w-0">{actions}</div>}
   </div>
 );

@@ -4,7 +4,7 @@ import { motion } from 'framer-motion';
 import { useAuth } from '../context/AuthContext';
 import { useSettings } from '../context/SettingsContext';
 import { useNotifications } from '../context/NotificationsContext';
-import { BRAND_NAME, BRAND_TAGLINE } from '../config/brand';
+import { BRAND_NAME } from '../config/brand';
 import { SPRING_SNAPPY } from './ui/motionTokens';
 import {
   LayoutDashboard,
@@ -17,7 +17,6 @@ import {
   UtensilsCrossed,
   ShieldCheck,
   FileText,
-  Building2,
   X,
   ClipboardList,
   UserPlus,
@@ -116,9 +115,9 @@ export const Sidebar = ({ isOpen, onClose, collapsed, onToggleCollapse }) => {
 
       <aside
         aria-label="Primary navigation"
-        className={`fixed lg:sticky top-0 inset-y-0 left-0 z-50 h-[100dvh] bg-surface/95 backdrop-blur-xl border-r border-line dark:border-white/[0.06] shrink-0 flex flex-col justify-between transition-[width,transform] duration-200 ease-out ${
+        className={`rail fixed lg:sticky top-0 inset-y-0 left-0 z-50 h-[100dvh] bg-surface border-r border-line dark:border-white/[0.06] shrink-0 flex flex-col justify-between transition-[width,transform] duration-200 ease-out ${
           collapsed ? 'lg:w-[76px] w-64' : 'w-64'
-        } ${isOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}
+        } ${isOpen ? 'translate-x-0' : 'invisible lg:visible -translate-x-full lg:translate-x-0'}`}
       >
         {/* Brand Header */}
         <div className="h-16 flex items-center justify-between px-4 border-b border-line dark:border-white/[0.06] shrink-0">
@@ -127,15 +126,10 @@ export const Sidebar = ({ isOpen, onClose, collapsed, onToggleCollapse }) => {
             onClick={onClose}
             className="flex items-center gap-3 min-w-0 rounded-xl focus-visible:ring-2 focus-visible:ring-brand/50 group"
           >
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#0F6B5D] to-[#199481] flex items-center justify-center text-white shadow-sm shadow-brand/30 transition-transform duration-200 group-hover:scale-105 shrink-0 ring-1 ring-inset ring-white/15">
-              <Building2 className="w-[18px] h-[18px]" />
-            </div>
+            <img src="/favicon.svg" alt="" width="38" height="38" />
             <div className={`min-w-0 ${collapsed ? 'lg:hidden' : ''}`}>
-              <span className="font-display font-bold text-[15px] tracking-tight text-ink block leading-none">
+              <span className="font-display font-bold text-[21px] tracking-tight text-ink block leading-none">
                 {BRAND_NAME}
-              </span>
-              <span className="text-[11px] text-ink-subtle block mt-1 truncate leading-none">
-                {BRAND_TAGLINE}
               </span>
             </div>
           </NavLink>
@@ -151,11 +145,11 @@ export const Sidebar = ({ isOpen, onClose, collapsed, onToggleCollapse }) => {
         </div>
 
         {/* Grouped Navigation with layoutId gliding pill */}
-        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5 scrollbar-none">
+        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-3">
           {groups.map((group) => (
             <div key={group.title}>
               <p
-                className={`px-3 mb-1.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-ink-subtle/80 ${
+                className={`px-3 mb-1.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-ink-subtle ${
                   collapsed ? 'lg:hidden' : ''
                 }`}
               >
@@ -172,6 +166,7 @@ export const Sidebar = ({ isOpen, onClose, collapsed, onToggleCollapse }) => {
                       key={item.to}
                       to={item.to}
                       onClick={onClose}
+                      aria-label={label}
                       title={collapsed ? label : undefined}
                       className={({ isActive }) =>
                         `relative group flex items-center gap-3 px-3 py-2 rounded-xl text-[13px] font-medium transition-colors duration-150 ${
@@ -190,7 +185,7 @@ export const Sidebar = ({ isOpen, onClose, collapsed, onToggleCollapse }) => {
                               layoutId="sidebar-active-pill"
                               transition={SPRING_SNAPPY}
                               aria-hidden="true"
-                              className="absolute inset-0 rounded-xl bg-brand-soft ring-1 ring-inset ring-brand/20"
+                              className="absolute inset-0 rounded-xl bg-brand"
                             />
                           )}
                           {isActive && (
@@ -198,7 +193,7 @@ export const Sidebar = ({ isOpen, onClose, collapsed, onToggleCollapse }) => {
                               layoutId="sidebar-active-bar"
                               transition={SPRING_SNAPPY}
                               aria-hidden="true"
-                              className="absolute left-0 top-2 bottom-2 w-[3px] rounded-full bg-brand"
+                              className="absolute left-0 top-2 bottom-2 w-[4px] rounded-full bg-yellow-300"
                             />
                           )}
                           {!isActive && (
@@ -253,17 +248,6 @@ export const Sidebar = ({ isOpen, onClose, collapsed, onToggleCollapse }) => {
             </div>
           )}
 
-          <div
-            className={`hidden lg:flex items-center gap-2 px-3 py-1 text-[11px] font-medium text-ink-subtle ${
-              collapsed ? 'justify-center px-0' : ''
-            }`}
-          >
-            <span className="relative flex h-2 w-2 shrink-0">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-60" />
-              <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
-            </span>
-            <span className={collapsed ? 'hidden' : 'truncate capitalize'}>{role} portal active</span>
-          </div>
 
           <button
             type="button"
@@ -278,7 +262,7 @@ export const Sidebar = ({ isOpen, onClose, collapsed, onToggleCollapse }) => {
             ) : (
               <>
                 <PanelLeftClose className="w-4 h-4" />
-                <span>Collapse rail</span>
+                <span>Collapse sidebar</span>
               </>
             )}
           </button>

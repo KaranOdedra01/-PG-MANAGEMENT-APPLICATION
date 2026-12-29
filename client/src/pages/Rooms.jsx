@@ -467,6 +467,7 @@ export const Rooms = () => {
 
           <GlidingTabs
             layoutId="rooms-status-tab"
+            className="status-filters"
             value={selectedStatus}
             onChange={setSelectedStatus}
             items={[

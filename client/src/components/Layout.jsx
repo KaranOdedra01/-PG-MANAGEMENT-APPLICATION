@@ -1,3 +1,4 @@
+import { MotionConfig } from 'framer-motion';
 import React, { useState, useEffect } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import { Sidebar } from './Sidebar';
@@ -43,7 +44,9 @@ export const Layout = () => {
   };
 
   return (
-    <div className="h-[100dvh] flex sd-ambient-canvas text-ink overflow-hidden transition-colors duration-200">
+    <MotionConfig reducedMotion="user">
+    <div className="workspace h-[100dvh] flex sd-ambient-canvas text-ink overflow-hidden transition-colors duration-200">
+      <a href="#workspace-content" className="sr-only focus:not-sr-only focus:fixed focus:z-[90] bg-surface p-3">Skip to content</a>
       <ChangePasswordModal />
       <CommandPalette isOpen={commandOpen} onClose={() => setCommandOpen(false)} />
       <Sidebar
@@ -57,7 +60,7 @@ export const Layout = () => {
           onToggleSidebar={() => setSidebarOpen((prev) => !prev)}
           onOpenCommand={() => setCommandOpen(true)}
         />
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 overflow-y-auto w-full">
+        <main key={location.pathname} id="workspace-content" className="flex-1 p-4 sm:p-6 lg:p-8 overflow-y-auto w-full">
           <div className="max-w-7xl mx-auto">
             <ErrorBoundary>
               <PageTransition key={location.pathname}>
@@ -68,6 +71,7 @@ export const Layout = () => {
         </main>
       </div>
     </div>
+    </MotionConfig>
   );
 };
 

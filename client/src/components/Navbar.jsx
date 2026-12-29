@@ -100,7 +100,7 @@ export const Navbar = ({ onToggleSidebar, onOpenCommand }) => {
   };
 
   return (
-    <header className="h-16 bg-surface/80 backdrop-blur-xl border-b border-line dark:border-white/[0.06] px-4 sm:px-6 flex items-center justify-between z-30 shrink-0">
+    <header className="h-16 bg-surface border-b border-line dark:border-white/[0.06] px-4 sm:px-6 flex items-center justify-between z-30 shrink-0">
       <div className="flex items-center gap-3 min-w-0">
         <button
           type="button"

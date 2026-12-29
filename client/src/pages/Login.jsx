@@ -1,13 +1,12 @@
+import { AuthPanel } from '../components/AuthPanel';
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
-import { motion, AnimatePresence } from 'framer-motion';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import api from '../api/axios';
-import { BRAND_NAME, BRAND_TAGLINE } from '../config/brand';
-import { Button, FormField, Input, Badge, EASE_OUT } from '../components/ui';
+import { BRAND_NAME } from '../config/brand';
+import { Button, FormField, Input, Badge } from '../components/ui';
 import {
-  Building2,
   Lock,
   Mail,
   Shield,
@@ -18,21 +17,12 @@ import {
   AlertCircle,
   ArrowRight,
   ArrowLeft,
-  CheckCircle2,
-  BedDouble,
-  Receipt,
   ShieldCheck,
   KeyRound,
   Layers,
   Sun,
   Moon,
 } from 'lucide-react';
-
-const HIGHLIGHTS = [
-  { icon: Layers, title: 'Multi-PG Workspace Isolation', desc: 'Separate rooms, rent ledgers, staff, and notices for every PG owner.' },
-  { icon: BedDouble, title: 'Live Bed Inventory', desc: 'Track room occupancy, transfers, and availability across every floor.' },
-  { icon: Receipt, title: 'Automated Rent Ledger', desc: 'Integer-precision billing, UPI proof verification, and instant PDF receipts.' },
-];
 
 export const Login = () => {
   const [identifier, setIdentifier] = useState('');
@@ -49,6 +39,7 @@ export const Login = () => {
   const location = useLocation();
 
   useEffect(() => {
+    if (import.meta.env.PROD) return;
     let active = true;
     api.get('/auth/demo-accounts')
       .then((res) => {
@@ -107,68 +98,8 @@ export const Login = () => {
 
   return (
     <div className="min-h-screen sd-ambient-canvas flex">
-      {/* Left Brand Showcase Panel */}
-      <div className="hidden lg:flex lg:w-[46%] relative bg-gradient-to-br from-[#0B1915] via-[#102E27] to-[#0D1E1A] text-white p-12 flex-col justify-between overflow-hidden">
-        <div className="absolute -top-24 -right-24 w-96 h-96 bg-[#2DA592]/25 rounded-full blur-[110px] sd-aurora pointer-events-none" />
-        <div className="absolute -bottom-32 -left-24 w-96 h-96 bg-[#E59C5A]/18 rounded-full blur-[110px] sd-aurora pointer-events-none" style={{ animationDelay: '-5s' }} />
-
-        <Link to="/" className="relative z-10 inline-flex items-center gap-3 w-fit group">
-          <div className="w-10 h-10 rounded-xl bg-white/10 backdrop-blur-md border border-white/15 flex items-center justify-center transition-transform duration-200 group-hover:scale-105">
-            <Building2 className="w-5 h-5 text-[#F4C28E]" />
-          </div>
-          <div>
-            <span className="font-display font-bold text-lg tracking-tight block leading-none">{BRAND_NAME}</span>
-            <span className="text-xs text-[#9FE4D7]/85 block mt-1">{BRAND_TAGLINE}</span>
-          </div>
-        </Link>
-
-        <motion.div
-          initial={{ opacity: 0, y: 18 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.5, ease: EASE_OUT }}
-          className="relative z-10 max-w-md space-y-8"
-        >
-          <div>
-            <h1 className="font-display text-4xl font-bold tracking-[-0.03em] leading-[1.1]">
-              One platform. Every PG stays private.
-            </h1>
-            <p className="mt-4 text-sm text-[#C4D3CC] leading-relaxed">
-              Sign in with your <strong className="text-white">Email + PG Code</strong> or your unique <strong className="text-white">Member ID</strong> (like <span className="font-mono text-[#F4C28E]">STAY01-T003</span>) — even if another PG has someone with the exact same name and password.
-            </p>
-          </div>
-
-          <div className="space-y-3.5">
-            {HIGHLIGHTS.map((item, idx) => {
-              const Icon = item.icon;
-              return (
-                <motion.div
-                  key={item.title}
-                  initial={{ opacity: 0, x: -12 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  transition={{ duration: 0.4, delay: 0.15 + idx * 0.08, ease: EASE_OUT }}
-                  className="flex items-start gap-3.5 p-4 rounded-2xl bg-white/[0.055] border border-white/10 backdrop-blur-md hover:bg-white/[0.09] transition-colors"
-                >
-                  <div className="w-9 h-9 rounded-xl bg-[#2DA592]/25 text-[#9FE4D7] ring-1 ring-inset ring-[#9FE4D7]/20 flex items-center justify-center shrink-0">
-                    <Icon className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <h3 className="text-sm font-semibold text-white">{item.title}</h3>
-                    <p className="text-xs text-[#C4D3CC] mt-0.5 leading-relaxed">{item.desc}</p>
-                  </div>
-                </motion.div>
-              );
-            })}
-          </div>
-        </motion.div>
-
-        <div className="relative z-10 flex items-center gap-2 text-xs text-[#9FE4D7]/85">
-          <CheckCircle2 className="w-4 h-4 text-[#5ECBB9]" />
-          <span>PG-scoped auth · Unique Member IDs · Full audit trails</span>
-        </div>
-      </div>
-
-      {/* Right Auth Form Panel */}
-      <div className="flex-1 flex flex-col justify-center px-5 pt-16 pb-10 sm:px-10 lg:py-10 lg:px-14 relative overflow-hidden">
+      <AuthPanel title="Your PG, in good hands." />
+      <div className="flex-1 flex flex-col justify-center px-3 pt-16 pb-10 sm:px-10 lg:py-10 lg:px-14 relative overflow-hidden">
         <button
           type="button"
           onClick={toggleTheme}
@@ -177,41 +108,27 @@ export const Login = () => {
         >
           {isDark ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
         </button>
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -top-24 right-0 w-96 h-96 bg-brand/10 dark:bg-brand/14 rounded-full blur-[110px]"
-        />
 
-        <motion.div
-          initial={{ opacity: 0, y: 16 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.42, ease: EASE_OUT }}
-          className="relative z-10 w-full max-w-[440px] mx-auto bg-surface/95 backdrop-blur-xl border border-line dark:border-white/[0.08] rounded-3xl shadow-popover p-7 sm:p-8"
+        <div
+          className="relative z-10 w-full max-w-[440px] mx-auto bg-surface border border-line dark:border-white/[0.08] rounded-3xl sd-slide-up shadow-card p-5 sm:p-8"
         >
           <Link to="/" className="lg:hidden inline-flex items-center gap-2.5 mb-6">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#0F6B5D] to-[#199481] flex items-center justify-center text-white shadow-sm">
-              <Building2 className="w-5 h-5" />
-            </div>
+            <img src="/favicon.svg" width="36" height="36" alt="" />
             <span className="font-display font-bold text-lg text-ink">{BRAND_NAME}</span>
           </Link>
 
-          <AnimatePresence mode="wait">
             {pgMatches.length > 0 ? (
-              <motion.div
+              <div
                 key="pg-picker"
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -10 }}
-                transition={{ duration: 0.2, ease: EASE_OUT }}
                 className="space-y-5"
               >
                 <div>
                   <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-widest text-accent bg-accent-soft px-2.5 py-0.5 rounded-full mb-2">
-                    <ShieldCheck className="w-3 h-3" /> Workspace Disambiguation
+                    <ShieldCheck className="w-3 h-3" /> Select a property
                   </span>
-                  <h2 className="font-display text-2xl font-bold text-ink tracking-[-0.03em]">
+                  <h1 className="font-display text-2xl font-bold text-ink tracking-[-0.03em]">
                     Choose your PG property
-                  </h2>
+                  </h1>
                   <p className="mt-1.5 text-xs text-ink-muted leading-relaxed">
                     Your email and password matched <strong>{pgMatches.length}</strong> different PGs. Select which property you want to open.
                   </p>
@@ -257,19 +174,15 @@ export const Login = () => {
                   <ArrowLeft className="w-3.5 h-3.5" />
                   Back to Sign In
                 </Button>
-              </motion.div>
+              </div>
             ) : (
-              <motion.div
+              <div
                 key="login-form"
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -10 }}
-                transition={{ duration: 0.2, ease: EASE_OUT }}
               >
                 <div className="mb-6">
-                  <h2 className="font-display text-2xl sm:text-[28px] font-bold text-ink tracking-[-0.03em]">
+                  <h1 className="font-display text-2xl sm:text-[28px] font-bold text-ink tracking-[-0.03em]">
                     Welcome back
-                  </h2>
+                  </h1>
                   <p className="mt-1.5 text-sm text-ink-muted">
                     Sign in to your {BRAND_NAME} PG workspace.
                   </p>
@@ -285,10 +198,9 @@ export const Login = () => {
                         const Icon = acct.role === 'admin' ? Shield : acct.role === 'staff' ? Wrench : User;
                         const active = identifier === acct.email && pgCode === (acct.pgCode || '');
                         return (
-                          <motion.button
+                          <button
                             key={`${acct.pgCode}-${acct.email}`}
                             type="button"
-                            whileTap={{ scale: 0.96 }}
                             onClick={() => applyDemo(acct)}
                             className={`p-2 rounded-xl border text-[11px] font-semibold flex flex-col items-center gap-1 transition-all ${
                               active
@@ -298,13 +210,12 @@ export const Login = () => {
                           >
                             <Icon className="w-3.5 h-3.5" />
                             <span className="truncate max-w-full">{acct.label || acct.role}</span>
-                          </motion.button>
+                          </button>
                         );
                       })}
                       {hasCollisionDemo && (
-                        <motion.button
+                        <button
                           type="button"
-                          whileTap={{ scale: 0.96 }}
                           onClick={() => {
                             setIdentifier('rahul@pg.com');
                             setPgCode('');
@@ -320,7 +231,7 @@ export const Login = () => {
                         >
                           <Layers className="w-3.5 h-3.5" />
                           <span className="truncate max-w-full">Same-Name Test</span>
-                        </motion.button>
+                        </button>
                       )}
                     </div>
                   </div>
@@ -340,7 +251,6 @@ export const Login = () => {
                   <FormField
                     label="Email Address or Member ID"
                     required
-                    hint="e.g. rahul@pg.com or unique ID STAY01-T003"
                   >
                     <div className="relative">
                       <Mail className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-subtle pointer-events-none" />
@@ -357,8 +267,8 @@ export const Login = () => {
                   </FormField>
 
                   <FormField
-                    label="PG Code"
-                    hint="Optional — required only if your email exists in multiple PGs"
+                    label="PG Code (optional)"
+                    hint="Only needed if you use this email at multiple PGs"
                   >
                     <div className="relative">
                       <KeyRound className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-subtle pointer-events-none" />
@@ -416,10 +326,9 @@ export const Login = () => {
                     </Link>
                   </div>
                 </div>
-              </motion.div>
+              </div>
             )}
-          </AnimatePresence>
-        </motion.div>
+        </div>
       </div>
     </div>
   );
