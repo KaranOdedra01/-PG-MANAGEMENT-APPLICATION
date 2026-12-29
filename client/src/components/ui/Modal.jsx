@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useRef } from 'react';
+import React, { useEffect, useEffectEvent, useId, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X } from 'lucide-react';
 import { cn } from '../../utils/cn';
@@ -37,6 +37,12 @@ export const Modal = ({
   const titleId = useId();
   const panelRef = useRef(null);
 
+  // Read the latest dismissal rules without restarting the focus lifecycle
+  // when a form re-renders with a new onClose callback.
+  const handleEscape = useEffectEvent(() => {
+    if (dismissible && !busy) onClose?.();
+  });
+
   useEffect(() => {
     if (!isOpen) return;
     const prevActive = document.activeElement;
@@ -44,9 +50,7 @@ export const Modal = ({
     document.body.style.overflow = 'hidden';
 
     const onKeyDown = (e) => {
-      if (e.key === 'Escape' && dismissible && !busy) {
-        onClose?.();
-      }
+      if (e.key === 'Escape') handleEscape();
     };
     document.addEventListener('keydown', onKeyDown);
 
@@ -60,7 +64,7 @@ export const Modal = ({
       document.removeEventListener('keydown', onKeyDown);
       prevActive?.focus?.();
     };
-  }, [isOpen, dismissible, busy, onClose]);
+  }, [isOpen]);
 
   return (
     <AnimatePresence>

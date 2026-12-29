@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import { MongoMemoryReplSet } from 'mongodb-memory-server-core';
 import {chromium} from 'playwright';
-import {checkPublicUI} from './ui-check.mjs';
+import {checkPublicUI, checkDialogTyping} from './ui-check.mjs';
 import {createRequire} from 'node:module';
 import {resolve} from 'node:path';
 const requireServer = createRequire(new URL('./server/package.json',import.meta.url));
@@ -129,6 +129,7 @@ try {
         await page.screenshot({path:'../small-'+route+'.png',animations:'disabled'});
       }
     }
+    if (user===admin) await checkDialogTyping(page, route);
     async function download(button) {
       const [file]=await Promise.all([page.waitForEvent('download',{timeout:10000}),button.click()]);
       assert.equal(await file.failure(),null);

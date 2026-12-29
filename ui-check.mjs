@@ -1,5 +1,35 @@
 import assert from 'node:assert/strict';
 
+const dialogChecks = {
+  tenants: ['Onboard Tenant', [/^Full Name/, 'Test Resident'], [/^Email Address/, 'test@example.com'], [/^Phone Number/, '9876543210']],
+  rooms: ['Add New Room', [/^Room Number/, '204A']],
+  expenses: ['Log Expense', [/^Amount/, '123.45'], [/^Description/, 'Monthly electricity bill']],
+  notices: ['Broadcast Notice', [/^Announcement Title/, 'Test notice'], [/^Message/, 'Maintenance tomorrow.']],
+};
+
+export async function checkDialogTyping(page, route) {
+  if (!Object.hasOwn(dialogChecks, route)) return;
+  const [action, ...fields] = dialogChecks[route];
+  const opener = page.getByRole('button', {name: action, exact: true}).first();
+  await opener.click();
+  const dialog = page.getByRole('dialog');
+  for (const [label, value] of fields) {
+    const field = dialog.getByLabel(label);
+    // Real keyboard events expose focus loss that a single fill() would hide.
+    await field.click();
+    await page.keyboard.type(value[0]);
+    const focused = await page.evaluate(() => document.activeElement.getAttribute('aria-label') || document.activeElement.tagName);
+    assert.ok(await field.evaluate(el => el === document.activeElement), route + ' lost focus to ' + focused);
+    await page.keyboard.type(value.slice(1));
+    assert.equal(await field.inputValue(), value);
+    assert.ok(await field.evaluate(el => el === document.activeElement));
+  }
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({state:'hidden'});
+  assert.ok(await opener.evaluate(el => el === document.activeElement), route + ' did not restore focus');
+  console.log('PASS typing and Escape in ' + route);
+}
+
 export async function checkPublicUI(browser, origin, capture = false) {
   const errors = [];
   for (const width of [1366, 768, 390, 320]) {
