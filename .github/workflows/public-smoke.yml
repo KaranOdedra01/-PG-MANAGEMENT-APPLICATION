@@ -1,0 +1,47 @@
+name: Public StayDesk smoke check
+on:
+  push:
+    branches: [release/staydesk-multi-pg]
+    paths: [.github/workflows/public-smoke.yml]
+permissions:
+  contents: read
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+      - run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { chromium } from 'playwright';
+          const base='https://pg-management-application.vercel.app';
+          for(const [path,status] of [['health',200],['auth/pg/STAY01',200],['auth/demo-accounts',403],['reports/financial',401]]) {
+            const res=await fetch(base+'/api/'+path,{redirect:'error',signal:AbortSignal.timeout(30000)});
+            console.log(path,res.status);
+            assert.equal(res.status,status);
+            if(path==='health')assert.equal((await res.json()).database,'connected');
+            if(path==='auth/pg/STAY01')assert.equal((await res.json()).data.name,'StayDesk PG');
+          }
+          const browser=await chromium.launch({channel:'chrome'});
+          try{
+            for(const width of [390,1366]){
+              const page=await browser.newPage({viewport:{width,height:844}});
+              const errors=[];
+              page.on('pageerror',e=>errors.push(e.message));
+              for(const path of ['/','/login','/register']){
+                const res=await page.goto(base+path,{waitUntil:'networkidle'});
+                assert.equal(res.status(),200);
+                assert.ok((await page.locator('body').innerText()).length>60);
+                if(path==='/login')assert.ok(await page.locator('input[type=password]').count());
+                console.log('Rendered',path,width);
+              }
+              assert.deepEqual(errors,[]);
+              await page.close();
+            }
+          }finally{await browser.close()}
+          JS
