@@ -5,7 +5,7 @@ import { cn } from '../../utils/cn';
 export const Card = ({ className, children, hover = false, ...props }) => (
   <div
     className={cn(
-      'bg-surface border border-line dark:border-white/[0.07] rounded-2xl shadow-card transition-all duration-200 ease-out',
+      'bg-surface border border-line dark:border-white/[0.07] rounded-2xl shadow-card transition-[transform,box-shadow,border-color] duration-200 ease-out',
       hover && 'hover:border-line-strong dark:hover:border-white/[0.13] hover:shadow-card-hover hover:-translate-y-0.5',
       className
     )}

@@ -1,4 +1,5 @@
 import { useDialogFocus } from './ui/useDialogFocus';
+import { useToast } from '../context/ToastContext';
 import React, { useEffect, useState } from 'react';
 import { NavLink } from 'react-router-dom';
 import { motion } from 'framer-motion';
@@ -75,6 +76,7 @@ const NAV_GROUPS = [
 
 export const Sidebar = ({ isOpen, onClose, collapsed, onToggleCollapse }) => {
   const { user } = useAuth();
+  const toast = useToast();
   const { settings } = useSettings();
   const { unreadCount } = useNotifications();
   const [copiedCode, setCopiedCode] = useState(false);
@@ -83,11 +85,12 @@ export const Sidebar = ({ isOpen, onClose, collapsed, onToggleCollapse }) => {
   const pgName = settings?.hostelName || user?.pgName || BRAND_NAME;
 
   const handleCopyCode = () => {
-    if (!pgCode || !navigator.clipboard?.writeText) return;
+    const failed = () => toast.info('Copy this PG code manually: ' + pgCode);
+    if (!navigator.clipboard?.writeText) return failed();
     navigator.clipboard.writeText(pgCode).then(() => {
       setCopiedCode(true);
       setTimeout(() => setCopiedCode(false), 1800);
-    }).catch(() => {});
+    }).catch(failed);
   };
 
   const panelRef = useDialogFocus(isOpen, onClose);

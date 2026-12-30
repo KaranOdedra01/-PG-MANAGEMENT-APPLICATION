@@ -13,6 +13,7 @@
     "test": "npm --prefix server run test",
     "test:release": "node release-check.mjs",
     "test:system": "npm run build && node system-check.mjs --browser",
+    "test:dashboard": "npm run build && node system-check.mjs --browser --dashboard",
     "test:controls": "npm run build && node system-check.mjs --browser --controls",
     "test:actions": "npm run build && node system-check.mjs --browser --controls --actions",
     "verify:backup": "node verify-backup.mjs",

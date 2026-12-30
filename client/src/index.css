@@ -186,50 +186,19 @@
 .dark .text-brand { color:rgb(var(--color-brand-text)); }
 .section-mark::before { content:""; background:currentColor; width:17px; height:3px; }
 .page-heading h1 { overflow-wrap:anywhere; }
-.welcome {
-  position:relative;
-  isolation:isolate;
-  overflow:hidden;
-  background:#2847cb;
-  border-radius:22px;
-  padding:26px;
-}
-.welcome .house { position:absolute; width:226px; right:12px; bottom:-43px; z-index:-1; }
-.welcome .birds { stroke:white; }
-.welcome .page-heading { padding-right:225px; }
-.welcome h1 { color:white; }
-.welcome .section-mark { color:#ffdf65; }
-.welcome p { color:#e5ecff; }
-.overview .metric { height:100%; }
 .metric[data-tone="brand"] { background:linear-gradient(120deg,rgb(var(--color-surface)) 26%,rgb(var(--color-brand-soft))); }
 .metric[data-tone="success"] { background:linear-gradient(120deg,rgb(var(--color-surface)) 30%,rgb(26 205 156 / .12)); }
 .metric[data-tone="warning"] { background:linear-gradient(120deg,rgb(var(--color-surface)) 30%,rgb(255 190 34 / .16)); }
 .metric[data-tone="danger"] { background:linear-gradient(120deg,rgb(var(--color-surface)) 30%,rgb(255 110 111 / .12)); }
 .metric a { color:rgb(var(--color-brand-text)); }
-@media(max-width:1150px) {
-  .welcome .page-heading { padding-right:170px; }
-  .welcome .house { width:190px; bottom:-12px; }
-}
 @media(max-width:660px) {
-  .welcome { padding:20px; }
-  .welcome .house { width:130px; right:-10px; bottom:-8px; }
-  .welcome .page-heading { padding-right:0; }
-  .welcome .page-heading > div:first-child { padding-right:64px; }
-  .welcome .page-heading p { display:none; }
-  .welcome .page-heading > div:last-child { max-width:calc(100% - 84px); }
   .workspace input, .workspace select, form input, form select, form textarea { font-size:16px; }
 }
 @media(prefers-reduced-motion:reduce) {
   *, *::before, *::after { transition-duration:0s !important; scroll-behavior:auto !important; }
 }
 
-@media(max-width:400px), (min-width:1024px) and (max-width:1120px) {
-  .inventory-detail { flex-direction:column; }
-  .inventory-detail > div:last-child { width:100%; }
-}
 @media(max-width:375px) {
-  .welcome .house { width:95px; }
-  .welcome .page-heading > div:last-child { max-width:100%; padding-right:60px; }
   .workspace .metric { padding:12px; }
   .workspace .metric > div:first-of-type { flex-wrap:wrap-reverse; }
   .workspace .metric > div:first-of-type > div:first-child { flex-basis:105px; }
@@ -243,4 +212,42 @@
   .status-filters { display:grid; width:100%; grid-template-columns:repeat(2,minmax(0,1fr)); }
   .status-filters.invoice-filters { grid-template-columns:repeat(3,minmax(0,1fr)); }
   .status-filters button { justify-content:center; }
+}
+
+.workspace-bar .shadow-popover {
+  max-height: calc(100dvh - 80px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+.notification-panel { display:flex; flex-direction:column; }
+.notification-panel > :first-child, .notification-panel > a { flex:none; }
+.workspace-bar button[aria-expanded] { min-width:40px; }
+.workspace main { overscroll-behavior-y:contain; scroll-padding:16px; }
+.workspace main :is(input,select,textarea) { scroll-margin-block:24px; }
+.workspace .page-heading > div:last-child, .workspace .page-heading > div:last-child > div { max-width:100%; }
+@media (max-width:639px) {
+  .workspace .workspace-bar { height:56px; padding:0 7px; }
+  .workspace-bar > div { gap:0; }
+  .workspace-bar > div:last-child { flex-shrink:0; }
+  .workspace-bar button { min-height:42px; min-width:41px; }
+  .workspace-bar button[aria-label="Account menu"] { padding:5px; }
+  .workspace-bar button[aria-label="Open navigation menu"] { padding:8px; }
+  .notification-panel { top:100%; }
+  .notification-panel > div:first-child { padding:4px 12px; flex-wrap:wrap; }
+  .notification-panel > div:first-child h4 { font-size:.6875rem; }
+  .workspace main { padding:12px 12px max(24px,env(safe-area-inset-bottom)); }
+  .rail nav a { min-height:44px; }
+  .rail button { min-width:40px; min-height:40px; }
+}
+@media (max-width:355px) {
+  .workspace-bar .font-display { font-size:.8125rem; }
+}
+@media (max-height:480px) {
+  .rail nav { padding-block:6px; }
+  .rail > div:last-child { padding-block:4px; }
+  .workspace .account-panel { max-height:calc(100dvh - 76px); }
+}
+@media (prefers-reduced-motion:reduce) {
+  .workspace *, .workspace *::before, .workspace *::after { animation:none !important; }
 }

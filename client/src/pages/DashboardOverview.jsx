@@ -5,20 +5,18 @@ import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import api from '../api/axios';
 import { formatCurrency } from '../config/brand';
-import { DonutChart, CashflowAreaChart } from '../components/Charts';
+import { DonutChart } from '../components/DonutChart';
+import { DashboardCashflow } from '../components/DashboardCashflow';
+import './Dashboard.css';
 import {
   Card,
   CardHeader,
-  StatCard,
   PageHeader,
   Button,
   Badge,
   StatusBadge,
-  CardGridSkeleton,
   EmptyState,
   ErrorState,
-  StaggerGrid,
-  StaggerItem,
 } from '../components/ui';
 import {
   BedDouble,
@@ -37,7 +35,6 @@ import {
   Layers,
   PlusCircle,
   ClipboardList,
-  TrendingUp,
   UserPlus,
   Settings,
   KeyRound,
@@ -58,6 +55,16 @@ const getActivityIcon = (text = '') => {
   return { icon: Settings, tone: 'bg-surface-muted text-ink-muted' };
 };
 
+function Metric({ to, label, icon: Icon, value, hint, tone }) {
+  return (
+    <Link to={to} data-tone={tone} className="metric dash-link border border-line rounded-2xl shadow-card text-ink">
+      <span className="metric-label"><Icon size={16}/>{label}<ArrowUpRight size={15}/></span>
+      <strong className="font-display tabular-nums" style={{ '--digits': String(value).length }}>{value}</strong>
+      <span className="text-ink-muted text-xs">{hint}</span>
+    </Link>
+  );
+}
+
 const countLabel = (n, unit) => n + ' ' + unit + (n === 1 ? '' : 's');
 
 export const DashboardOverview = () => {
@@ -66,48 +73,47 @@ export const DashboardOverview = () => {
   const role = user?.role || 'tenant';
 
   const [stats, setStats] = useState(null);
-  const [activities, setActivities] = useState([]);
-  const [cashflow, setCashflow] = useState([]);
-  const [pendingByMonth, setPendingByMonth] = useState({});
+  const [activities, setActivities] = useState();
+  const [cashflow, setCashflow] = useState();
+  const request = React.useRef(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
 
   const fetchDashboardData = useCallback(async () => {
-    try {
-      setError('');
-      setRefreshing(true);
-      const [statsRes, actRes, finRes] = await Promise.all([
-        api.get('/dashboard/stats'),
-        api.get('/dashboard/activities').catch(() => ({ data: { data: [] } })),
-        role === 'admin'
-          ? api.get('/reports/financial').catch(() => ({ data: { data: null } }))
-          : Promise.resolve({ data: { data: null } }),
-      ]);
-      if (statsRes.data?.success) setStats(statsRes.data.data);
-      if (actRes.data?.success) setActivities(actRes.data.data || []);
-      if (finRes.data?.success && Array.isArray(finRes.data.data?.monthlyBreakdown)) {
-        setCashflow(finRes.data.data.monthlyBreakdown);
-        const pendingMap = {};
-        for (const inv of finRes.data.data.invoices || []) {
-          if (!inv?.period || inv.status === 'cancelled' || inv.status === 'paid') continue;
-          const owed = Math.max(0, (Number(inv.totalAmount) || 0) - (Number(inv.received) || 0));
-          if (owed > 0) pendingMap[inv.period] = (pendingMap[inv.period] || 0) + owed;
-        }
-        setPendingByMonth(pendingMap);
-      }
-    } catch (err) {
-      const msg = err.response?.data?.message || 'Failed to load dashboard data';
-      setError(msg);
-      toast.error(msg);
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    const { signal } = controller;
+    setRefreshing(true);
+    setError('');
+    const main = api.get('/dashboard/stats', { signal }).then(({ data }) => {
+      if (!signal.aborted) setStats(data.data);
+    }).catch(err => {
+      if (!signal.aborted) setError(err.response?.data?.message || 'Could not refresh dashboard data.');
+    }).finally(() => {
+      if (!signal.aborted) setLoading(false);
+    });
+
+    const jobs = [main];
+    if (role === 'admin') {
+      // Keep the overview usable while secondary panels load.
+      jobs.push(
+        api.get('/dashboard/activities?view=dashboard', { signal })
+          .then(({ data }) => { if (!signal.aborted) setActivities(data.data); })
+          .catch(() => { if (!signal.aborted) setActivities(null); }),
+        api.get('/reports/financial?view=dashboard', { signal })
+          .then(({ data }) => { if (!signal.aborted) setCashflow(data.data.monthlyBreakdown); })
+          .catch(() => { if (!signal.aborted) setCashflow(null); })
+      );
     }
-  }, [toast, role]);
+    await Promise.all(jobs);
+    if (!signal.aborted) setRefreshing(false);
+  }, [role]);
 
   useEffect(() => {
     fetchDashboardData();
+    return () => request.current?.abort();
   }, [fetchDashboardData]);
 
   const greeting = (() => {
@@ -117,25 +123,12 @@ export const DashboardOverview = () => {
     return 'Good evening';
   })();
 
-  if (loading) {
-    return (
-      <div className="space-y-6">
-        <div className="h-16 w-72 rounded-2xl sd-skeleton" />
-        <CardGridSkeleton count={4} />
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-          <div className="h-72 rounded-2xl sd-skeleton lg:col-span-2" />
-          <div className="h-72 rounded-2xl sd-skeleton" />
-        </div>
-      </div>
-    );
-  }
-
   return (
-    <div className="space-y-5">
+    <div className="dashboard">
       <div className="welcome">
         <House/>
         <PageHeader
-          badge={`${role} workspace`}
+          badge={(role === 'tenant' ? 'Resident' : role) + ' workspace'}
           title={`${greeting}, ${user?.name?.split(' ')[0] || 'there'}`}
           subtitle={
             role === 'admin'
@@ -152,17 +145,19 @@ export const DashboardOverview = () => {
                   size="sm"
                   className="lg:hidden"
                   onClick={() => {
-                    navigator.clipboard?.writeText(user.pgCode).then(() => toast.success(`Copied PG Code: ${user.pgCode}`)).catch(() => {});
+                    const failed = () => toast.info('Copy this PG code manually: ' + user.pgCode);
+                    if (!navigator.clipboard?.writeText) return failed();
+                    navigator.clipboard.writeText(user.pgCode).then(() => toast.success('PG code copied')).catch(failed);
                   }}
                   title="Copy PG invite code"
                 >
                   <KeyRound className="w-3.5 h-3.5 text-accent" />
-                  <span className="font-mono">{user.pgCode}</span>
+                  <span className="font-mono break-all whitespace-normal">{user.pgCode}</span>
                   <Copy className="w-3 h-3 text-ink-subtle" />
                 </Button>
               )}
               <Button variant="secondary" onClick={fetchDashboardData} loading={refreshing}>
-                <RefreshCw className="w-3.5 h-3.5" />
+                {!refreshing && <RefreshCw className="w-3.5 h-3.5" />}
                 Refresh
               </Button>
             </div>
@@ -170,127 +165,39 @@ export const DashboardOverview = () => {
         />
       </div>
 
+      {loading && (
+        <div role="status" aria-label="Loading dashboard" className={'overview ' + (role === 'staff' ? 'staff-overview' : role === 'tenant' ? 'resident-overview' : '')}>
+          {Array.from({ length: role === 'admin' ? 4 : role === 'staff' ? 3 : 2 }, (_, i) => (
+            <div key={i} className="sd-skeleton rounded-2xl h-28"/>
+          ))}
+        </div>
+      )}
       {error && <ErrorState message={error} onRetry={fetchDashboardData} />}
 
       {/* ==================== ADMIN VIEW ==================== */}
       {role === 'admin' && stats && (
         <>
-          <StaggerGrid className="overview grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-            <StaggerItem>
-              <StatCard
-                label="Occupancy Rate"
-                numericValue={stats.occupancy.occupancyRate}
-                formatValue={(v) => `${Math.round(v)}%`}
-                hint={`${stats.occupancy.occupiedBeds} of ${countLabel(stats.occupancy.totalBeds, 'bed')} filled`}
-                icon={BedDouble}
-                tone="brand"
-                footer={
-                  <>
-                    <span>{stats.occupancy.availableBeds} vacant across {countLabel(stats.occupancy.totalRooms, 'room')}</span>
-                    <Link to="/rooms" className="text-brand-text font-semibold inline-flex items-center gap-0.5 hover:underline">
-                      View <ArrowUpRight className="w-3 h-3" />
-                    </Link>
-                  </>
-                }
-              />
-            </StaggerItem>
+          <div className="overview">
+            <Metric to="/rooms" label="Occupancy" value={stats.occupancy.occupancyRate + '%'} icon={BedDouble} tone="brand"
+              hint={stats.occupancy.availableBeds + ' vacant of ' + countLabel(stats.occupancy.totalBeds, 'bed')} />
+            <Metric to="/reports" label="Collected" value={formatCurrency(stats.financials.revenueCollected)} icon={Wallet} tone="success"
+              hint={'All-time costs ' + formatCurrency(stats.financials.totalExpenses)} />
+            <Metric to="/invoices" label="Pending dues" value={formatCurrency(stats.financials.pendingDues)} icon={Receipt} tone="warning"
+              hint={countLabel(stats.totalTenants, 'active resident')} />
+            <Metric to="/complaints" label="Open tickets" value={stats.complaints.open} icon={AlertCircle} tone="danger"
+              hint={stats.complaints.highPriority + ' high or urgent · ' + stats.complaints.total + ' total'} />
+          </div>
 
-            <StaggerItem>
-              <StatCard
-                label="Revenue Collected"
-                numericValue={stats.financials.revenueCollected}
-                formatValue={(v) => formatCurrency(Math.round(v))}
-                hint="All-time verified receipts"
-                icon={Wallet}
-                tone="success"
-                footer={
-                  <>
-                    <span>Expenses: {formatCurrency(stats.financials.totalExpenses)}</span>
-                    <Link to="/reports" className="text-brand font-semibold inline-flex items-center gap-0.5 hover:underline">
-                      P&amp;L <ArrowUpRight className="w-3 h-3" />
-                    </Link>
-                  </>
-                }
-              />
-            </StaggerItem>
-
-            <StaggerItem>
-              <StatCard
-                label="Pending Dues"
-                numericValue={stats.financials.pendingDues}
-                formatValue={(v) => formatCurrency(Math.round(v))}
-                hint={stats.financials.pendingDues > 0 ? 'Awaiting settlement' : 'All dues settled'}
-                icon={Receipt}
-                tone="warning"
-                footer={
-                  <>
-                    <span>{countLabel(stats.totalTenants, 'active resident')}</span>
-                    <Link to="/invoices" className="text-brand font-semibold inline-flex items-center gap-0.5 hover:underline">
-                      Invoices <ArrowUpRight className="w-3 h-3" />
-                    </Link>
-                  </>
-                }
-              />
-            </StaggerItem>
-
-            <StaggerItem>
-              <StatCard
-                label="Open Complaints"
-                numericValue={stats.complaints.open}
-                formatValue={(v) => String(Math.round(v))}
-                hint={`${stats.complaints.highPriority} high / urgent priority`}
-                icon={AlertCircle}
-                tone="danger"
-                footer={
-                  <>
-                    <span>{countLabel(stats.complaints.total, 'total ticket')}</span>
-                    <Link to="/complaints" className="text-brand font-semibold inline-flex items-center gap-0.5 hover:underline">
-                      Review <ArrowUpRight className="w-3 h-3" />
-                    </Link>
-                  </>
-                }
-              />
-            </StaggerItem>
-          </StaggerGrid>
-
-          {/* Row 2: Cashflow Hero Chart + Inventory Donut */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-            <Card className="lg:col-span-7 flex flex-col">
-              <CardHeader
-                title="Cashflow Overview"
-                subtitle="Monthly verified receipts vs operating expenses"
-                icon={TrendingUp}
-                actions={
-                  cashflow.length >= 2 ? (
-                    <div className="flex items-center gap-3 text-[11px] font-medium text-ink-muted">
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className="w-2 h-2 rounded-full bg-[#4465f6]" /> Revenue
-                      </span>
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className="w-2 h-2 rounded-full bg-[#ec6437]" /> Expenses
-                      </span>
-                      {cashflow.length >= 2 && cashflow[cashflow.length - 1]?.revenue === 0 && (cashflow[cashflow.length - 1]?.invoiceCount ?? 0) === 0 && (
-                        <span className="inline-flex items-center gap-1.5 text-amber-600 dark:text-amber-400">
-                          <span className="w-2 h-2 rounded-full border-[1.5px] border-dashed border-amber-500" /> Open (*)
-                        </span>
-                      )}
-                    </div>
-                  ) : null
-                }
-              />
-              <div className="p-5 flex-1 flex flex-col justify-center">
-                <CashflowAreaChart data={cashflow} pendingByMonth={pendingByMonth} height={180} />
-              </div>
-            </Card>
-
-            <Card className="lg:col-span-5 flex flex-col">
-              <CardHeader title="Inventory by Type" subtitle={countLabel(stats.occupancy.totalBeds, 'registered bed')} icon={Layers} />
-              <div className="inventory-detail p-5 flex-1 flex items-center gap-5">
+          <div className="dashboard-pair">
+            <DashboardCashflow months={cashflow} />
+            <Card className="flex flex-col">
+              <CardHeader title="Room types" subtitle={countLabel(stats.occupancy.totalRooms, 'room')} icon={Layers} />
+              <div className="inventory-detail dashboard-pad flex-1 flex items-center gap-5">
                 <DonutChart
                   percentage={stats.occupancy.occupancyRate}
                   label="Occupied"
                   sublabel={`${stats.occupancy.occupiedBeds}/${stats.occupancy.totalBeds}`}
-                  size={128}
+                  size={112}
                   strokeWidth={10}
                   color="rgb(var(--color-brand))"
                 />
@@ -328,15 +235,15 @@ export const DashboardOverview = () => {
           </div>
 
           {/* Row 3: Quick Actions + Activity Stream */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-            <Card className="lg:col-span-5">
+          <div className="dashboard-pair actions-activity">
+            <Card className="dashboard-actions">
               <CardHeader title="Quick Actions" subtitle="Jump straight into daily workflows" icon={PlusCircle} />
-              <div className="p-5 grid grid-cols-2 gap-3">
+              <div className="dashboard-pad grid grid-cols-2 gap-3">
                 {[
                   { to: '/rooms', label: 'Manage Rooms', icon: DoorOpen, tone: 'bg-brand-soft text-brand-text' },
-                  { to: '/tenants', label: 'Onboard Tenant', icon: Users, tone: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300' },
+                  { to: '/tenants?onboard=true', label: 'Onboard Tenant', icon: Users, tone: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300' },
                   { to: '/invoices', label: 'Rent Invoices', icon: Receipt, tone: 'bg-accent-soft text-accent' },
-                  { to: '/notices', label: 'Post Notice', icon: Megaphone, tone: 'bg-sky-50 text-sky-700 dark:bg-sky-500/15 dark:text-sky-300' },
+                  { to: '/notices?compose=true', label: 'Post Notice', icon: Megaphone, tone: 'bg-sky-50 text-sky-700 dark:bg-sky-500/15 dark:text-sky-300' },
                 ].map((act) => {
                   const Icon = act.icon;
                   return (
@@ -358,15 +265,17 @@ export const DashboardOverview = () => {
               </div>
             </Card>
 
-            <Card className="lg:col-span-7">
+            <Card className="dashboard-activity">
               <CardHeader
                 title="Activity Stream"
                 subtitle="Latest property & ledger events"
                 icon={Clock}
-                actions={<Badge tone="success" dot>Live</Badge>}
+
               />
               <div className="p-4 max-h-[268px] overflow-y-auto space-y-2">
-                {activities.length === 0 ? (
+                {activities === undefined ? <div className="sd-skeleton h-20 rounded-lg" /> : activities === null ? (
+                  <p className="text-sm text-ink-muted">Activity unavailable. Refresh to retry.</p>
+                ) : activities.length === 0 ? (
                   <p className="text-xs text-ink-subtle text-center py-8">No recent activity recorded yet.</p>
                 ) : (
                   activities.slice(0, 12).map((act) => {
@@ -384,7 +293,7 @@ export const DashboardOverview = () => {
                           <p className="text-xs font-semibold text-ink leading-snug">{act.title}</p>
                           <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 mt-0.5">
                             <span className="text-[11px] text-ink-subtle">{act.description}</span>
-                            <span className="text-[10px] text-ink-subtle/90 whitespace-nowrap tabular-nums">{act.timestamp}</span>
+                            <span className="text-[10px] text-ink-subtle/90 tabular-nums">{act.timestamp}</span>
                           </div>
                         </div>
                       </div>
@@ -397,178 +306,110 @@ export const DashboardOverview = () => {
         </>
       )}
 
-      {/* ==================== TENANT VIEW ==================== */}
-      {role === 'tenant' && stats && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-          <Card className="lg:col-span-2 p-6">
-            {stats.room ? (
-              <>
-                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 pb-5 border-b border-line">
-                  <div>
-                    <Badge tone="success" dot>Active Stay</Badge>
-                    <h2 className="font-display text-2xl font-bold text-ink mt-2">
-                      Room #{stats.room.roomNumber}
-                    </h2>
-                    <p className="text-xs text-ink-muted capitalize mt-0.5">
-                      {stats.room.type} Sharing · Floor {stats.room.floor}
-                    </p>
-                  </div>
-                  <div className="sm:text-right">
-                    <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-subtle block">Monthly Rent</span>
-                    <span className="font-display text-2xl font-bold text-brand-text tabular-nums">
-                      {formatCurrency(stats.room.rent)}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="mt-5">
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-ink-subtle mb-2.5">Included Amenities</h3>
-                  <div className="flex flex-wrap gap-2">
-                    {(stats.room.amenities || []).length > 0 ? (
-                      stats.room.amenities.map((amenity) => (
-                        <span key={amenity} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-surface-muted border border-line text-xs font-medium text-ink">
-                          <Check className="w-3.5 h-3.5 text-emerald-500" />
-                          {amenity}
-                        </span>
-                      ))
-                    ) : (
-                      <span className="text-xs text-ink-subtle">Standard room amenities included</span>
-                    )}
-                  </div>
-                </div>
-              </>
-            ) : (
-              <EmptyState
-                icon={DoorOpen}
-                title="No Room Assigned Yet"
-                description="Contact your PG administrator to complete your room and bed allocation."
-                className="border-0 py-8"
-              />
-            )}
-
-            <div className="mt-6 pt-4 border-t border-line flex flex-wrap gap-2.5">
-              <Button as={Link} to="/invoices" size="sm">
-                  <Receipt className="w-3.5 h-3.5" />
-                  View Invoices &amp; Pay
-                </Button>
-              <Button as={Link} to="/complaints" variant="secondary" size="sm">
-                  <Wrench className="w-3.5 h-3.5" />
-                  Raise Maintenance Ticket
-                </Button>
-            </div>
-          </Card>
-
-          <div className="space-y-5">
-            <Card className="p-5">
-              <div className="flex items-center justify-between mb-3">
-                <h3 className="text-xs font-semibold uppercase tracking-wider text-ink-subtle">Rent Summary</h3>
-                <Receipt className="w-4 h-4 text-brand-text" />
-              </div>
-
-              <div className="p-4 rounded-xl bg-surface-muted/70 border border-line space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs text-ink-muted">Total Outstanding</span>
-                  <StatusBadge status={stats.invoiceSummary?.totalPending > 0 ? 'pending' : 'paid'} label={stats.invoiceSummary?.totalPending > 0 ? 'Due' : 'Settled'} />
-                </div>
-                <p className="font-display text-2xl font-bold text-ink tabular-nums">
-                  {formatCurrency(stats.invoiceSummary?.totalPending || 0)}
-                </p>
-                {stats.invoiceSummary?.latestInvoice && (
-                  <p className="text-[11px] text-ink-subtle pt-1 border-t border-line">
-                    Latest: {stats.invoiceSummary.latestInvoice.month} ({formatCurrency(stats.invoiceSummary.latestInvoice.totalAmount)})
-                  </p>
-                )}
-              </div>
-            </Card>
-
-            <Card className="p-5">
-              <div className="flex items-center justify-between mb-3">
-                <h3 className="text-xs font-semibold uppercase tracking-wider text-ink-subtle">Announcements</h3>
-                <Link to="/notices" className="text-xs font-semibold text-brand hover:underline">See all</Link>
-              </div>
-              <div className="space-y-2">
-                {(stats.latestNotices || []).length === 0 ? (
-                  <p className="text-xs text-ink-subtle py-4 text-center">No announcements right now.</p>
-                ) : (
-                  stats.latestNotices.map((notice) => (
-                    <div key={notice._id} className="p-3 rounded-xl bg-surface-muted/50 border border-line">
-                      <p className="text-xs font-semibold text-ink truncate">{notice.title}</p>
-                      <p className="text-[11px] text-ink-muted mt-0.5 line-clamp-2">{notice.content}</p>
-                    </div>
-                  ))
-                )}
-              </div>
-            </Card>
-          </div>
-        </div>
-      )}
-
-      {/* ==================== STAFF VIEW ==================== */}
-      {role === 'staff' && stats && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-          <Card className="lg:col-span-2">
-            <CardHeader
-              title={`Active Maintenance Queue (${stats.maintenance.assignedTasks} assigned to you)`}
-              subtitle="Highest priority open & unassigned tasks"
-              icon={Wrench}
-              actions={
-                <Button as={Link} to="/my-tasks" variant="secondary" size="xs">
-                    My Tasks <ArrowUpRight className="w-3 h-3" />
-                  </Button>
-              }
-            />
-            <div className="p-5 space-y-3">
-              {(stats.maintenance.pendingTasks || []).length === 0 ? (
-                <EmptyState
-                  icon={ClipboardList}
-                  title="Queue is clear"
-                  description="No open maintenance tasks right now."
-                  className="border-0 py-8"
-                />
-              ) : (
-                stats.maintenance.pendingTasks.map((task) => (
-                  <div key={task._id} className="p-4 rounded-xl bg-surface-muted/50 border border-line flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <Badge tone="brand" dot={false}>Room #{task.roomNumber}</Badge>
-                        <StatusBadge status={task.priority} />
-                      </div>
-                      <p className="text-sm font-semibold text-ink mt-1.5">{task.title}</p>
-                      <p className="text-xs text-ink-muted mt-0.5 line-clamp-2">{task.description}</p>
-                    </div>
-                    <StatusBadge status={task.status} className="self-start" />
-                  </div>
-                ))
-              )}
-            </div>
-          </Card>
-
-          <Card>
-            <CardHeader title="Facility Snapshot" icon={Building} />
-            <div className="p-5 space-y-3">
-              <div className="p-3.5 rounded-xl bg-surface-muted/60 border border-line flex items-center justify-between text-xs">
-                <span className="text-ink-muted font-medium">Rooms under maintenance</span>
-                <Badge tone="warning" dot={false}>{stats.roomsUnderMaintenance}</Badge>
-              </div>
-              <div className="p-3.5 rounded-xl bg-surface-muted/60 border border-line flex items-center justify-between text-xs">
-                <span className="text-ink-muted font-medium">Total property rooms</span>
-                <span className="font-bold text-ink tabular-nums">{stats.totalRooms}</span>
-              </div>
-              <div className="p-3.5 rounded-xl bg-surface-muted/60 border border-line flex items-center justify-between text-xs">
-                <span className="text-ink-muted font-medium">High / urgent tasks</span>
-                <Badge tone="danger" dot={false}>{stats.maintenance?.highPriority || 0}</Badge>
-              </div>
-
-              <div className="pt-3 border-t border-line space-y-2">
-                <Button as={Link} to="/my-tasks" className="w-full"><ClipboardList className="w-4 h-4" /> Open My Queue</Button>
-                <Button as={Link} to="/rooms" variant="secondary" className="w-full"><DoorOpen className="w-4 h-4" /> Inspect Rooms</Button>
-              </div>
-            </div>
-          </Card>
-        </div>
-      )}
+      {role === 'tenant' && stats && <ResidentDashboard stats={stats} />}
+      {role === 'staff' && stats && <StaffDashboard stats={stats} />}
     </div>
   );
 };
+
+function ResidentDashboard({ stats }) {
+  const { room, invoiceSummary, latestNotices = [], complaints } = stats;
+  const { latestInvoice, totalPending } = invoiceSummary;
+  return (
+    <>
+      <div className="overview resident-overview">
+        <Metric to="/invoices" label="Rent due" value={formatCurrency(totalPending)} tone={totalPending ? 'warning' : 'success'}
+          hint={totalPending ? 'View invoices & pay' : latestInvoice ? 'All invoices settled' : 'No invoices yet'} icon={Receipt}/>
+        <Metric to="/complaints" label="Open tickets" value={complaints.activeCount} tone="brand" hint="Get help or track repairs" icon={Wrench}/>
+      </div>
+      <div className="dashboard-pair">
+        <Card>
+          <CardHeader icon={DoorOpen} title="My stay" actions={room && <Badge tone="success" dot>Active stay</Badge>}/>
+          <div className="dashboard-pad">
+            {room ? (
+              <>
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h2 className="font-display text-xl font-bold text-ink">Room #{room.roomNumber}</h2>
+                    <p className="text-xs text-ink-muted capitalize">{room.type} · Floor {room.floor}</p>
+                  </div>
+                  <div>
+                    <span className="font-display text-xl font-bold text-brand-text">{formatCurrency(room.rent)}</span>
+                    <p className="text-xs text-ink-muted">Monthly rent</p>
+                  </div>
+                </div>
+                {room.amenities?.length > 0 && (
+                  <div className="flex flex-wrap gap-2 mt-4" aria-label="Included amenities">
+                    {room.amenities.map(amenity => (
+                      <span key={amenity} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-surface-muted text-xs font-medium text-ink">
+                        <Check size={14} className="text-emerald-600"/>{amenity}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </>
+            ) : <p className="text-sm text-ink-muted">No room assigned yet. Contact your PG administrator for a bed.</p>}
+            {latestInvoice && <p className="mt-4 text-sm text-ink-muted">Latest invoice · {latestInvoice.month} · {formatCurrency(latestInvoice.totalAmount)}</p>}
+            <div className="dash-actions">
+              <Button as={Link} to="/invoices"><Receipt size={16}/>{totalPending ? 'View invoices & pay' : 'View invoices'}</Button>
+              <Button as={Link} to="/complaints?raise=true" variant="secondary"><Wrench size={16}/>Raise a ticket</Button>
+            </div>
+          </div>
+        </Card>
+        <Card>
+          <CardHeader icon={Megaphone} title="Announcements" actions={<Link className="dash-more" to="/notices">See all <ArrowUpRight size={14}/></Link>} />
+          <div className="dashboard-pad space-y-2">
+            {latestNotices.length === 0 && <p className="text-sm text-ink-muted">No announcements right now.</p>}
+            {latestNotices.map(notice => (
+              <Link key={notice._id} to="/notices" className="dash-link block rounded-xl bg-surface-muted/60 p-3">
+                <p className="text-sm font-semibold text-ink">{notice.title}</p>
+                <p className="text-xs text-ink-muted mt-1 line-clamp-2">{notice.content}</p>
+              </Link>
+            ))}
+          </div>
+        </Card>
+      </div>
+    </>
+  );
+}
+
+function StaffDashboard({ stats }) {
+  const { maintenance, roomsUnderMaintenance, totalRooms } = stats;
+  return (
+    <>
+      <div className="overview staff-overview">
+        <Metric to="/my-tasks" label="My tasks" value={maintenance.assignedTasks} tone="brand" hint="Assigned to me" icon={ClipboardList}/>
+        <Metric to="/complaints" label="Priority" value={maintenance.highPriority} tone="danger" hint="High or urgent" icon={AlertCircle}/>
+        <Metric to="/rooms" label="Room repairs" value={roomsUnderMaintenance} tone="warning" hint={'Out of ' + countLabel(totalRooms, 'room')} icon={Building}/>
+      </div>
+      <Card className="task-queue">
+        <CardHeader title="Maintenance queue" subtitle="Your tasks and unassigned tickets, highest priority first" icon={Wrench}
+          actions={<Button as={Link} to="/my-tasks" variant="secondary">My tasks <ArrowUpRight size={15}/></Button>}/>
+        <div className="dashboard-pad space-y-2">
+          {maintenance.pendingTasks.length === 0 &&
+            <EmptyState icon={ClipboardList} title="Queue is clear" description="No open maintenance tasks right now." className="border-0 py-6"/>}
+          {maintenance.pendingTasks.map(task => (
+            <Link key={task._id} to={'/complaints?search=' + encodeURIComponent(task.ticketNumber || task.title)}
+              className="dash-link task-row bg-surface-muted/50 border border-line rounded-xl">
+              <div className="flex items-center flex-wrap gap-2">
+                <span className="font-semibold text-sm">Room #{task.roomNumber}</span>
+                <StatusBadge status={task.priority}/>
+              </div>
+              <div className="min-w-0">
+                <p className="font-semibold text-sm text-ink">{task.title}</p>
+                <p className="text-xs text-ink-muted mt-0.5 line-clamp-2">{task.description}</p>
+              </div>
+              <div className="flex gap-2 items-center">
+                <StatusBadge status={task.status}/>
+                <span className="text-xs text-ink-muted">{task.assignedStaffId ? 'Assigned to you' : 'Unassigned'}</span>
+                <ArrowUpRight size={16} className="ml-auto text-brand-text" />
+              </div>
+            </Link>
+          ))}
+        </div>
+      </Card>
+    </>
+  );
+}
 
 export default DashboardOverview;

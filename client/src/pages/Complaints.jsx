@@ -108,7 +108,7 @@ const PAGE_SIZE = 10;
 export const Complaints = () => {
   const { user } = useAuth();
   const toast = useToast();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const isAdmin = user?.role === 'admin';
   const isStaff = user?.role === 'staff';
   const isTenant = user?.role === 'tenant';
@@ -127,6 +127,13 @@ export const Complaints = () => {
 
   // Modals
   const [isRaiseOpen, setIsRaiseOpen] = useState(false);
+  useEffect(() => {
+    if (!isTenant || searchParams.get('raise') !== 'true') return;
+    setIsRaiseOpen(true);
+    const next = new URLSearchParams(searchParams);
+    next.delete('raise');
+    setSearchParams(next, { replace: true });
+  }, [isTenant, searchParams, setSearchParams]);
   const [isAssignOpen, setIsAssignOpen] = useState(false);
   const [isResolveOpen, setIsResolveOpen] = useState(false);
   const [selectedTicket, setSelectedTicket] = useState(null);

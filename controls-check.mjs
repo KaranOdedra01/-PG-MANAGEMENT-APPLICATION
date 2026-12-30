@@ -141,6 +141,13 @@ export async function checkControls(browser, origin, users) {
           await page.goto(url,{waitUntil:'networkidle'});
           assert.equal(page.url(),url);
           totals.routes++;
+          if (users[role]) {
+            for (const size of touch ? [320,390] : [1024,1366]) {
+              await page.setViewportSize({width:size,height:touch ? 780 : 900});
+              const overflow=await page.locator('main').evaluate(main=>main.scrollWidth-main.clientWidth);
+              if (overflow>1) issue('layout overflow '+overflow+'px at '+size);
+            }
+          }
           await inspect(page,page.locator('body'));
           const actions = role==='admin' ? dialogs[path] || [] : role==='tenant' && path==='invoices' ? ['Pay & Submit Proof'] : role==='tenant'&&path==='mess' ? ['Change Plan'] : [];
           for (const action of actions) {

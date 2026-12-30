@@ -67,6 +67,10 @@ export const Navbar = ({ onToggleSidebar, onOpenCommand }) => {
     };
     const handleEscape = (e) => {
       if (e.key === 'Escape') {
+        for (const ref of [notifRef, profileRef]) {
+          const trigger = ref.current?.querySelector('button[aria-expanded=true]');
+          trigger?.focus({ preventScroll: true });
+        }
         setShowNotifications(false);
         setShowProfileMenu(false);
       }
@@ -100,7 +104,7 @@ export const Navbar = ({ onToggleSidebar, onOpenCommand }) => {
   };
 
   return (
-    <header className="h-16 bg-surface border-b border-line dark:border-white/[0.06] px-4 sm:px-6 flex items-center justify-between z-30 shrink-0">
+    <header className="workspace-bar relative h-16 bg-surface border-b border-line dark:border-white/[0.06] px-4 sm:px-6 flex items-center justify-between z-30 shrink-0">
       <div className="flex items-center gap-3 min-w-0">
         <button
           type="button"
@@ -179,7 +183,7 @@ export const Navbar = ({ onToggleSidebar, onOpenCommand }) => {
           </button>
 
           {/* Notification Popover */}
-          <div className="relative" ref={notifRef}>
+          <div className="sm:relative" ref={notifRef} onBlur={e => { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setShowNotifications(false); }}>
             <button
               type="button"
               onClick={() => {
@@ -205,7 +209,7 @@ export const Navbar = ({ onToggleSidebar, onOpenCommand }) => {
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: 6, scale: 0.96 }}
                   transition={{ duration: 0.16, ease: EASE_OUT }}
-                  className="absolute right-0 mt-2 w-80 sm:w-96 bg-surface border border-line dark:border-white/10 rounded-2xl shadow-popover overflow-hidden z-50"
+                  className="notification-panel absolute inset-x-2 sm:left-auto sm:right-0 mt-2 sm:w-96 bg-surface border border-line dark:border-white/10 rounded-2xl shadow-popover overflow-hidden z-50"
                 >
                   <div className="flex items-center justify-between px-4 py-3 border-b border-line">
                     <div className="flex items-center gap-2">
@@ -223,7 +227,7 @@ export const Navbar = ({ onToggleSidebar, onOpenCommand }) => {
                     )}
                   </div>
 
-                  <div className="max-h-72 overflow-y-auto divide-y divide-line">
+                  <div className="min-h-0 max-h-72 overflow-y-auto divide-y divide-line">
                     {notifications.length === 0 ? (
                       <p className="text-center py-8 text-xs text-ink-subtle">You are all caught up</p>
                     ) : (
@@ -265,7 +269,7 @@ export const Navbar = ({ onToggleSidebar, onOpenCommand }) => {
           <div className="h-5 w-px bg-line mx-1 hidden sm:block" />
 
           {/* User Profile Dropdown */}
-          <div className="relative" ref={profileRef}>
+          <div className="relative" ref={profileRef} onBlur={e => { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setShowProfileMenu(false); }}>
             <button
               type="button"
               onClick={() => {
@@ -273,6 +277,7 @@ export const Navbar = ({ onToggleSidebar, onOpenCommand }) => {
                 setShowNotifications(false);
               }}
               aria-expanded={showProfileMenu}
+              aria-label="Account menu"
               aria-haspopup="menu"
               className="flex items-center gap-2.5 p-1.5 pr-2.5 rounded-xl hover:bg-surface-muted transition-colors"
             >
@@ -292,7 +297,7 @@ export const Navbar = ({ onToggleSidebar, onOpenCommand }) => {
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: 6, scale: 0.96 }}
                   transition={{ duration: 0.16, ease: EASE_OUT }}
-                  className="absolute right-0 mt-2 w-60 bg-surface border border-line dark:border-white/10 rounded-2xl shadow-popover overflow-hidden z-50"
+                  className="account-panel absolute right-0 mt-2 w-60 bg-surface border border-line dark:border-white/10 rounded-2xl shadow-popover overflow-hidden z-50"
                 >
                   <div className="px-4 py-3 border-b border-line">
                     <p className="text-xs font-semibold text-ink truncate">{user.name}</p>

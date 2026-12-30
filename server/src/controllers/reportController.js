@@ -182,7 +182,8 @@ export const getFinancialReport = async (req, res) => {
 
     // 1. Revenue & Expense Aggregations (parallel)
     const tz = PG_TIMEZONE();
-    const [monthlyRevenue, monthlyExpenses, expensesByCategory, revTotal, expTotal] = await Promise.all([
+    const dashboard = req.query.view === 'dashboard' && !startDate && !endDate;
+    const [monthlyRevenue, monthlyExpenses, expensesByCategory, revTotal, expTotal, pending] = await Promise.all([
       Invoice.aggregate([
         ...receipts,
         {
@@ -204,8 +205,8 @@ export const getFinancialReport = async (req, res) => {
         },
         { $sort: { _id: 1 } }
       ]),
-      Expense.aggregate([
-        ...(Object.keys(expenseMatch).length > 0 ? [{ $match: expenseMatch }] : []),
+      dashboard ? null : Expense.aggregate([
+        { $match: expenseMatch },
         {
           $group: {
             _id: '$category',
@@ -215,14 +216,18 @@ export const getFinancialReport = async (req, res) => {
         },
         { $sort: { totalAmount: -1 } }
       ]),
-      Invoice.aggregate([
+      dashboard ? null : Invoice.aggregate([
         ...receipts,
         { $group: { _id: null, total: { $sum: { $divide: ['$entries.paise', 100] } } } }
       ]),
-      Expense.aggregate([
-        ...(Object.keys(expenseMatch).length > 0 ? [{ $match: expenseMatch }] : []),
+      dashboard ? null : Expense.aggregate([
+        { $match: expenseMatch },
         { $group: { _id: null, total: { $sum: '$amount' } } }
-      ])
+      ]),
+      dashboard ? Invoice.aggregate([
+        { $match: { pgId: pgObjectId, status: { $nin: ['paid','cancelled'] }, period: /^\d{4}-(0[1-9]|1[0-2])$/ } },
+        { $group: { _id: '$period', due: { $sum: { $max: [0, { $subtract: ['$totalAmount', collected] }] } } } }
+      ]) : null
     ]);
 
     const monthMap = new Map();
@@ -234,7 +239,18 @@ export const getFinancialReport = async (req, res) => {
       existing.expenses = Math.round((row.expenses || 0) * 100) / 100;
       monthMap.set(row._id, existing);
     }
+    if (dashboard) {
+      // Include periods with unpaid bills even if no money has changed hands.
+      for (const row of pending) {
+        if (row.due <= 0) continue;
+        const month = monthMap.get(row._id) || { month: row._id, revenue: 0, expenses: 0, invoiceCount: 0 };
+        month.pending = Math.round(row.due * 100) / 100;
+        monthMap.set(row._id, month);
+      }
+    }
     const monthlyBreakdown = [...monthMap.values()].sort((a, b) => a.month.localeCompare(b.month));
+
+    if (dashboard) return res.json({ success: true, data: { monthlyBreakdown } });
 
     const totalRevenue = Math.round((revTotal[0]?.total || 0) * 100) / 100;
     const totalExpenses = Math.round((expTotal[0]?.total || 0) * 100) / 100;

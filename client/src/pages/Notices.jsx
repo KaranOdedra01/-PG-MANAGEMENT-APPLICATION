@@ -1,3 +1,4 @@
+import { useSearchParams } from 'react-router-dom';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useAuth } from '../context/AuthContext';
@@ -95,7 +96,15 @@ export const Notices = () => {
   // Modals
   const [deleteTargetId, setDeleteTargetId] = useState(null);
   const [deleting, setDeleting] = useState(false);
+  const [params, setParams] = useSearchParams();
   const [isModalOpen, setIsModalOpen] = useState(false);
+  useEffect(() => {
+    if (!isAdmin || params.get('compose') !== 'true') return;
+    setIsModalOpen(true);
+    const next = new URLSearchParams(params);
+    next.delete('compose');
+    setParams(next, { replace: true });
+  }, [isAdmin, params, setParams]);
   const [editingNotice, setEditingNotice] = useState(null);
   const [formData, setFormData] = useState({
     title: '',

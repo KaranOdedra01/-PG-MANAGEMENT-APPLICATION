@@ -100,19 +100,34 @@ async function run() {
  assert.ok(await mongoose.models.Visitor.collection.findOne({_id:archived._id,archivedAt:{$ne:null}}));
  await mongoose.models.Visitor.create({...shared,name:'Last guest',phone:'1234567890'});
  const detail=await call('reports/financial');
+ const overview=await call('reports/financial?view=dashboard');
+ assert.deepEqual(Object.keys(overview),['monthlyBreakdown']);
+ for (const period of detail.monthlyBreakdown) {
+  const row=overview.monthlyBreakdown.find(r=>r.month===period.month);
+  assert.equal(row.revenue,period.revenue);
+  assert.equal(row.expenses,period.expenses);
+ }
+ assert.equal(overview.monthlyBreakdown.reduce((sum,r)=>sum+(r.pending||0),0),(await call('dashboard/stats')).financials.pendingDues);
+ await call('reports/financial?view=dashboard','get',undefined,staff,403);
+ await call('reports/financial?view=dashboard','get',undefined,tenant,403);
+ console.log('PASS dashboard monthly receipts, expenses, dues and role permissions');
  assert.equal(detail.invoices.reduce((sum,row)=>sum+row.received,0),detail.totalRevenue);
  if(process.argv.includes('--browser')){
   site.use('/api',(req,res)=>{req.url='/api'+req.url;app(req,res)});
   site.use(express.static('client/dist'));
   site.get('*',(req,res)=>res.sendFile(resolve('client/dist/index.html')));
   browser=await chromium.launch({...(process.env.CI ? {} : {channel:'chrome'}),headless:true});
-  if (process.argv.includes('--controls')) {
+  if (process.argv.includes('--controls') || process.argv.includes('--dashboard')) {
     const {checkControls}=await import('./controls-check.mjs');
     const users = Object.fromEntries([admin,tenant,staff].map(u=>[u.role,{...u.toJSON(),token:token(u)}]));
     await call('mess/menu/seed-template','post',{},admin,201);
     await Room.create({pgId:pg._id,roomNumber:'204',floor:2,type:'single',capacity:1,rent:5000,beds:[{bedNumber:'Bed A'}]});
     const pending=await call('invoices','post',{...bill,month:'March 2026'},admin,201);
     await call('invoices/'+pending._id+'/submit-proof','post',{...proof,transactionId:'ui-check-02',amountPaid:8000},tenant);
+    if (process.argv.includes('--dashboard')) {
+      const {checkDashboards} = await import('./dashboard-check.mjs');
+      return checkDashboards(browser,'http://127.0.0.1:'+http.address().port,users);
+    }
     await checkControls(browser,'http://127.0.0.1:'+http.address().port,users);
     return;
   }

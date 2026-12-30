@@ -221,7 +221,7 @@ export const getRecentActivities = async (req, res) => {
         ? { action: { $nin: ['CREATE_USER', 'ACTIVATE_STAFF', 'DEACTIVATE_STAFF', 'UPDATE_PG_SETTINGS', 'REGISTER', 'DELETE_EXPENSE'] } }
         : {})
     };
-    const logs = await ActivityLog.find(activityQuery).sort({ createdAt: -1 }).limit(50).lean();
+    const logs = await ActivityLog.find(activityQuery).sort({ createdAt: -1 }).limit(req.query.view === 'dashboard' ? 12 : 50).lean();
 
     if (logs && logs.length > 0) {
       const tz = PG_TIMEZONE();

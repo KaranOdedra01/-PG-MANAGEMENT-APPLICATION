@@ -236,7 +236,7 @@ export const CommandPalette = ({ isOpen, onClose }) => {
           exit={{ opacity: 0 }}
           transition={{ duration: 0.16, ease: EASE_OUT }}
           onClick={(e) => { if (e.target === e.currentTarget) onClose?.(); }}
-          className="fixed inset-0 z-[80] bg-[#07100D]/60 dark:bg-black/75 backdrop-blur-md flex items-start justify-center pt-[12vh] px-4"
+          className="fixed inset-0 z-[80] bg-[#07100D]/60 dark:bg-black/75 backdrop-blur-md flex items-start justify-center pt-[min(10dvh,72px)] px-4"
         >
           <motion.div
             key="cmd-panel"
@@ -268,7 +268,7 @@ export const CommandPalette = ({ isOpen, onClose }) => {
             </div>
 
             {/* Results */}
-            <div className="max-h-[55vh] overflow-y-auto p-2 space-y-3">
+            <div className="max-h-[min(55dvh,calc(90dvh-128px))] overflow-y-auto p-2 space-y-3">
               {combined.length === 0 ? (
                 <p className="text-center py-10 text-xs text-ink-subtle">
                   No matches for &ldquo;{query}&rdquo;
