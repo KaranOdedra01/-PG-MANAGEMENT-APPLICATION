@@ -1,0 +1,100 @@
+.register {
+  min-height: 100vh;
+  min-height: 100dvh;
+  --field-label: 22px;
+  --row-gap: clamp(8px, calc(5svh - 24px), 16px);
+  --control-size: clamp(40px, 6svh, 48px);
+}
+.register .house { max-height: 46svh; }
+.registration-pane {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  padding: var(--row-gap) 12px;
+  touch-action: pan-y pinch-zoom;
+}
+.registration-card {
+  width: min(100%, 530px);
+  margin: auto;
+  padding: clamp(14px, 3vw, 30px);
+  position: relative;
+}
+.registration-tabs {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-radius: 16px;
+  padding: 4px;
+  margin-block: var(--row-gap);
+}
+.registration-tabs::before {
+  content: '';
+  position: absolute;
+  inset: 4px 50% 4px 4px;
+  background: #304fd5;
+  border-radius: 12px;
+  box-shadow: 0 2px 6px #182f9b38;
+}
+.registration-tabs[data-mode=owner]::before { left: 50%; right: 4px; }
+.registration-tabs button {
+  position: relative;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: center;
+  font-weight: 600;
+  font-size: .875rem;
+  min-height: var(--control-size);
+  border-radius: 12px;
+}
+.registration-tabs [aria-selected=true] { color: #fff; }
+.registration-fields, .registration-pair {
+  display: grid;
+  gap: var(--row-gap);
+  grid-template-columns: minmax(0, 1fr);
+}
+.registration-fields { margin-top: var(--row-gap); }
+/* Keep both tab positions fixed while the shorter resident form opens. */
+.registration-fields {
+  min-height: calc(5 * (var(--field-label) + var(--control-size) + var(--row-gap)) + 44px);
+  align-content: space-between;
+}
+.registration-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.registration-fields input { height: var(--control-size); font-size: 1rem; }
+.registration-fields button[type=submit] { min-height: 44px; padding-block: 10px; }
+@media (max-width: 510px) {
+  .registration-tabs button { font-size: .8125rem; }
+  .registration-pair .relative > svg { display: none; }
+  .registration-pair input { padding-left: 10px; }
+  .registration-pair input:not(.pr-9) { padding-right: 8px; }
+}
+@media (max-width: 385px) {
+  .registration-tabs button svg { display: none; }
+  .registration-pair label { font-size: .6875rem; }
+  .registration-pane { padding-inline: 6px; }
+}
+@media (max-height: 740px) {
+  .registration-card { padding-block: 12px; }
+  .registration-caption { display: none; }
+  .register > div:first-child { padding-block: 20px; }
+  .register > div:first-child p { margin-block: 16px; }
+}
+@media (max-height: 610px) {
+  .register { --row-gap: 6px; --control-size: 38px; }
+  .registration-card { padding-block: 8px; }
+  .registration-card h1 { font-size: 1.25rem; line-height: 1.3; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  /* Move the leading edge first, then let the trailing edge catch up. */
+  .registration-tabs::before {
+    transition: left .32s cubic-bezier(.22,.75,.25,1), right .32s .09s cubic-bezier(.22,.75,.25,1);
+  }
+  .registration-tabs[data-mode=owner]::before { transition-delay: .09s, 0s; }
+  .registration-tabs button { transition: color .18s .05s; }
+  #registration-panel { --entry: -16px; animation: register-in .32s cubic-bezier(.22,.75,.25,1); }
+  #registration-panel[data-mode=owner] { --entry: 16px; }
+}
+@keyframes register-in {
+  from { opacity: .3; transform: translateX(var(--entry)); }
+  to { opacity: 1; transform: none; }
+}

@@ -24,12 +24,13 @@ export const Layout = () => {
     const onKeyDown = (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
+        if (document.querySelector('[aria-modal="true"]') && !commandOpen) return;
         setCommandOpen((prev) => !prev);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [commandOpen]);
 
   const handleToggleCollapse = () => {
     setSidebarCollapsed((prev) => {

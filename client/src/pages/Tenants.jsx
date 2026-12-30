@@ -171,7 +171,7 @@ export const Tenants = () => {
     setModalError('');
     setSubmitting(true);
     try {
-      const res = await api.post('/tenants/onboard', formData);
+      const res = await api.post('/tenants/onboard', { ...formData, securityDeposit: Number(formData.securityDeposit) });
       setIsOnboardOpen(false);
       const resData = res.data?.data;
       if (resData) {
@@ -241,7 +241,7 @@ export const Tenants = () => {
     setEditError('');
     setSubmitting(true);
     try {
-      const payload = { ...editFormData };
+      const payload = { ...editFormData, securityDeposit: Number(editFormData.securityDeposit) };
       if (payload.status !== 'notice-period' || editingTenant?.status === 'notice-period') {
         delete payload.status;
       }

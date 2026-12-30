@@ -1,3 +1,4 @@
+import { useDialogFocus } from '../../components/ui/useDialogFocus';
 import React from 'react';
 import {
   Zap,
@@ -53,10 +54,10 @@ export const BatchInvoiceModal = ({ isOpen, onClose, batchData, setBatchData, on
       </FormField>
       <div className="grid grid-cols-2 gap-4">
         <FormField label="Electricity (₹ / tenant)">
-          <Input type="number" min={0} value={batchData.electricityCharge} onChange={(e) => setBatchData({ ...batchData, electricityCharge: Number(e.target.value) })} />
+          <Input type="number" step="0.01" min={0} value={batchData.electricityCharge} onChange={(e) => setBatchData({ ...batchData, electricityCharge: e.target.value })} />
         </FormField>
         <FormField label="Maintenance (₹ / tenant)">
-          <Input type="number" min={0} value={batchData.maintenanceFee} onChange={(e) => setBatchData({ ...batchData, maintenanceFee: Number(e.target.value) })} />
+          <Input type="number" step="0.01" min={0} value={batchData.maintenanceFee} onChange={(e) => setBatchData({ ...batchData, maintenanceFee: e.target.value })} />
         </FormField>
       </div>
       <FormField label="Payment Due Date" required>
@@ -115,28 +116,28 @@ export const SingleInvoiceModal = ({ isOpen, onClose, tenants, singleData, setSi
           />
         </FormField>
         <FormField label="Base Rent (₹)" required>
-          <Input type="number" required min={0} value={singleData.baseRent} onChange={(e) => setSingleData({ ...singleData, baseRent: Number(e.target.value) })} />
+          <Input type="number" step="0.01" required min={0} value={singleData.baseRent} onChange={(e) => setSingleData({ ...singleData, baseRent: e.target.value })} />
         </FormField>
       </div>
 
       <div className="grid grid-cols-2 gap-4">
         <FormField label="Electricity (₹)">
-          <Input type="number" min={0} value={singleData.electricityCharge} onChange={(e) => setSingleData({ ...singleData, electricityCharge: Number(e.target.value) })} />
+          <Input type="number" step="0.01" min={0} value={singleData.electricityCharge} onChange={(e) => setSingleData({ ...singleData, electricityCharge: e.target.value })} />
         </FormField>
         <FormField label="Maintenance (₹)">
-          <Input type="number" min={0} value={singleData.maintenanceFee} onChange={(e) => setSingleData({ ...singleData, maintenanceFee: Number(e.target.value) })} />
+          <Input type="number" step="0.01" min={0} value={singleData.maintenanceFee} onChange={(e) => setSingleData({ ...singleData, maintenanceFee: e.target.value })} />
         </FormField>
       </div>
 
       <div className="grid grid-cols-3 gap-3">
         <FormField label="Mess (₹)">
-          <Input type="number" min={0} value={singleData.messFee} onChange={(e) => setSingleData({ ...singleData, messFee: Number(e.target.value) })} />
+          <Input type="number" step="0.01" min={0} value={singleData.messFee} onChange={(e) => setSingleData({ ...singleData, messFee: e.target.value })} />
         </FormField>
         <FormField label="Late Fee (₹)">
-          <Input type="number" min={0} value={singleData.lateFee} onChange={(e) => setSingleData({ ...singleData, lateFee: Number(e.target.value) })} />
+          <Input type="number" step="0.01" min={0} value={singleData.lateFee} onChange={(e) => setSingleData({ ...singleData, lateFee: e.target.value })} />
         </FormField>
         <FormField label="Discount (₹)">
-          <Input type="number" min={0} value={singleData.discount} onChange={(e) => setSingleData({ ...singleData, discount: Number(e.target.value) })} />
+          <Input type="number" step="0.01" min={0} value={singleData.discount} onChange={(e) => setSingleData({ ...singleData, discount: e.target.value })} />
         </FormField>
       </div>
 
@@ -271,7 +272,7 @@ export const ProofSubmitModal = ({
 
         <div>
           <p className="text-xs font-semibold text-ink-muted mb-2">Payment Mode</p>
-          <div className="grid grid-cols-4 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             {['UPI', 'Bank Transfer', 'Card', 'Cash'].map((mode) => (
               <button
                 key={mode}
@@ -340,11 +341,11 @@ export const ProofSubmitModal = ({
                   </button>
                 </div>
               ) : (
-                <label className="flex flex-col items-center justify-center p-6 border-2 border-dashed border-line-strong hover:border-brand rounded-xl bg-surface-muted/40 cursor-pointer transition-colors">
+                <label className="flex flex-col items-center justify-center focus-within:ring-2 focus-within:ring-brand p-6 border-2 border-dashed border-line-strong hover:border-brand rounded-xl bg-surface-muted/40 cursor-pointer transition-colors">
                   <Upload className="w-7 h-7 text-ink-subtle mb-2" />
                   <span className="text-xs font-semibold text-ink">Click to upload payment screenshot</span>
-                  <span className="text-[11px] text-ink-subtle mt-1">PNG, JPG, or WEBP (under 4MB recommended)</span>
-                  <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={onFileChange} />
+                  <span className="text-[11px] text-ink-subtle mt-1">PNG, JPG, or WEBP (up to 3.5 MB)</span>
+                  <input type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" aria-label="Upload payment screenshot" onChange={onFileChange} />
                 </label>
               )}
             </div>
@@ -489,14 +490,16 @@ export const ProofReviewDrawer = ({
   );
 };
 
-export const ScreenshotLightbox = ({ src, onClose }) =>
-  src ? (
+export const ScreenshotLightbox = ({ src, onClose }) => {
+  const panelRef = useDialogFocus(Boolean(src), onClose);
+  return src ? (
     <div
+      ref={panelRef}
       role="dialog"
       aria-modal="true"
       aria-label="Payment screenshot preview"
       className="fixed inset-0 z-[70] bg-black/85 backdrop-blur-sm flex items-center justify-center p-4 sd-fade-in"
-      onClick={onClose}
+      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
     >
       <button
         type="button"
@@ -514,3 +517,4 @@ export const ScreenshotLightbox = ({ src, onClose }) =>
       />
     </div>
   ) : null;
+};

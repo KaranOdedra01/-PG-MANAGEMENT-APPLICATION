@@ -1,3 +1,4 @@
+import { useDialogFocus } from './ui/useDialogFocus';
 import React, { useEffect, useState } from 'react';
 import { NavLink } from 'react-router-dom';
 import { motion } from 'framer-motion';
@@ -89,13 +90,13 @@ export const Sidebar = ({ isOpen, onClose, collapsed, onToggleCollapse }) => {
     }).catch(() => {});
   };
 
+  const panelRef = useDialogFocus(isOpen, onClose);
   useEffect(() => {
     if (!isOpen) return;
-    const onKey = (e) => {
-      if (e.key === 'Escape') onClose?.();
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
+    const desktop = window.matchMedia('(min-width: 1024px)');
+    const closeOnDesktop = () => { if (desktop.matches) onClose(); };
+    desktop.addEventListener('change', closeOnDesktop);
+    return () => desktop.removeEventListener('change', closeOnDesktop);
   }, [isOpen, onClose]);
 
   const groups = NAV_GROUPS.map((g) => ({
@@ -114,6 +115,9 @@ export const Sidebar = ({ isOpen, onClose, collapsed, onToggleCollapse }) => {
       )}
 
       <aside
+        ref={panelRef}
+        role={isOpen ? 'dialog' : undefined}
+        aria-modal={isOpen || undefined}
         aria-label="Primary navigation"
         className={`rail fixed lg:sticky top-0 inset-y-0 left-0 z-50 h-[100dvh] bg-surface border-r border-line dark:border-white/[0.06] shrink-0 flex flex-col justify-between transition-[width,transform] duration-200 ease-out ${
           collapsed ? 'lg:w-[76px] w-64' : 'w-64'

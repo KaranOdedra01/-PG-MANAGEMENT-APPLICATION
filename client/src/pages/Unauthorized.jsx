@@ -28,12 +28,10 @@ export const Unauthorized = () => {
             <ArrowLeft className="w-4 h-4" />
             Go Back
           </Button>
-          <Link to="/dashboard">
-            <Button>
+          <Button as={Link} to="/dashboard">
               <LayoutDashboard className="w-4 h-4" />
               Dashboard
             </Button>
-          </Link>
         </div>
       </Card>
     </div>

@@ -1,3 +1,4 @@
+import { navigateTabs } from '../components/ui/navigateTabs';
 import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
@@ -369,7 +370,7 @@ export const Mess = () => {
       )}
 
       {/* Day Selector */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none" role="tablist" aria-label="Day of week">
+      <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none" role="tablist" onKeyDown={navigateTabs} aria-label="Day of week">
         {DAYS.map((d) => {
           const isActive = selectedDay.toLowerCase() === d.toLowerCase();
           const isToday = d.toLowerCase() === currentDayName.toLowerCase();
@@ -377,6 +378,7 @@ export const Mess = () => {
             <button
               type="button"
               role="tab"
+              tabIndex={isActive ? 0 : -1}
               aria-selected={isActive}
               key={d}
               onClick={() => setSelectedDay(d)}

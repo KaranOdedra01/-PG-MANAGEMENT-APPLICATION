@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { useDialogFocus } from './ui/useDialogFocus';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -56,14 +57,13 @@ export const CommandPalette = ({ isOpen, onClose }) => {
   const [query, setQuery] = useState('');
   const [liveResults, setLiveResults] = useState([]);
   const [activeIndex, setActiveIndex] = useState(0);
-  const inputRef = useRef(null);
+  const panelRef = useDialogFocus(isOpen, onClose);
 
   useEffect(() => {
     if (isOpen) {
       setQuery('');
       setLiveResults([]);
       setActiveIndex(0);
-      requestAnimationFrame(() => inputRef.current?.focus());
     }
   }, [isOpen]);
 
@@ -204,10 +204,8 @@ export const CommandPalette = ({ isOpen, onClose }) => {
   };
 
   const handleKeyDown = (e) => {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      onClose?.();
-    } else if (e.key === 'ArrowDown') {
+    if (e.nativeEvent.isComposing) return;
+    if (e.key === 'ArrowDown') {
       e.preventDefault();
       setActiveIndex((prev) => (combined.length ? (prev + 1) % combined.length : 0));
     } else if (e.key === 'ArrowUp') {
@@ -242,6 +240,7 @@ export const CommandPalette = ({ isOpen, onClose }) => {
         >
           <motion.div
             key="cmd-panel"
+            ref={panelRef}
             role="dialog"
             aria-modal="true"
             aria-label="Command palette"
@@ -249,20 +248,19 @@ export const CommandPalette = ({ isOpen, onClose }) => {
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.97, y: -8 }}
             transition={{ duration: 0.2, ease: EASE_OUT }}
-            onKeyDown={handleKeyDown}
             className="w-full max-w-xl bg-surface border border-line dark:border-white/10 rounded-2xl shadow-popover overflow-hidden"
           >
             {/* Search input */}
             <div className="flex items-center gap-3 px-4 py-3.5 border-b border-line">
               <Search className="w-4 h-4 text-brand-text shrink-0" />
               <input
-                ref={inputRef}
+                onKeyDown={handleKeyDown}
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search pages, rooms, residents, tickets, or actions..."
                 aria-label="Command search"
-                className="flex-1 bg-transparent text-sm text-ink placeholder:text-ink-subtle focus:outline-none"
+                className="min-w-0 flex-1 bg-transparent text-sm text-ink placeholder:text-ink-subtle focus:outline-none"
               />
               <kbd className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded-md bg-surface-muted border border-line text-[10px] font-semibold text-ink-subtle">
                 ESC

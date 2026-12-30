@@ -15,8 +15,14 @@ process.env.GEMINI_API_KEY='';
 process.env.REMOTE_AI_ENABLED='false';
 const db = await MongoMemoryReplSet.create({replSet:{count:1}});
 let browser, http;
-try {
+async function run() {
  process.env.MONGO_URI=db.getUri('scratch');
+ const site=express();
+ if(process.argv.includes('--browser')){
+  http=site.listen(0,'127.0.0.1');
+  await new Promise(ok=>http.once('listening',ok));
+  process.env.CLIENT_URL='http://127.0.0.1:'+http.address().port;
+ }
  const {default:app}=await import('./server/src/server.js');
  await mongoose.connect(process.env.MONGO_URI);
  await Promise.all(Object.values(mongoose.models).map(m=>m.init()));
@@ -96,13 +102,20 @@ try {
  const detail=await call('reports/financial');
  assert.equal(detail.invoices.reduce((sum,row)=>sum+row.received,0),detail.totalRevenue);
  if(process.argv.includes('--browser')){
-  const site=express();
   site.use('/api',(req,res)=>{req.url='/api'+req.url;app(req,res)});
   site.use(express.static('client/dist'));
   site.get('*',(req,res)=>res.sendFile(resolve('client/dist/index.html')));
-  http=site.listen(0,'127.0.0.1');
-  await new Promise(ok=>http.once('listening',ok));
   browser=await chromium.launch({...(process.env.CI ? {} : {channel:'chrome'}),headless:true});
+  if (process.argv.includes('--controls')) {
+    const {checkControls}=await import('./controls-check.mjs');
+    const users = Object.fromEntries([admin,tenant,staff].map(u=>[u.role,{...u.toJSON(),token:token(u)}]));
+    await call('mess/menu/seed-template','post',{},admin,201);
+    await Room.create({pgId:pg._id,roomNumber:'204',floor:2,type:'single',capacity:1,rent:5000,beds:[{bedNumber:'Bed A'}]});
+    const pending=await call('invoices','post',{...bill,month:'March 2026'},admin,201);
+    await call('invoices/'+pending._id+'/submit-proof','post',{...proof,transactionId:'ui-check-02',amountPaid:8000},tenant);
+    await checkControls(browser,'http://127.0.0.1:'+http.address().port,users);
+    return;
+  }
   const errors=[];
   const capture = process.argv.includes('--capture');
   await checkPublicUI(browser, 'http://127.0.0.1:' + http.address().port, capture);
@@ -230,6 +243,9 @@ try {
  assert.equal(race.filter(Boolean).length,1);
  assert.equal(await Invoice.countDocuments({paymentKeys:'REVIEW-43'}),1);
  console.log('PASS concurrent manual and proof transfer uniqueness');
+}
+try {
+ await run();
 } finally {
  await browser?.close();
  http?.close();

@@ -30,12 +30,64 @@ export async function checkDialogTyping(page, route) {
   console.log('PASS typing and Escape in ' + route);
 }
 
+async function checkRegistration(page, width) {
+  const tabs = page.getByRole('tablist');
+  const owner = page.getByRole('tab',{name:'Create New PG'});
+  const resident = page.getByRole('tab',{name:'Join Existing PG'});
+  const email = page.getByLabel(/Email Address/);
+  const height = ({320:568,390:740,768:1024,1366:720})[width];
+  await page.setViewportSize({width,height});
+  await resident.click();
+  await email.fill('register@example.com');
+  const start = await tabs.boundingBox();
+  async function fit(tab) {
+    await tab.and(page.locator('[aria-selected=true]')).waitFor();
+    assert.ok(Math.abs((await tabs.boundingBox()).y-start.y)<2, 'Tab bar moved at '+width);
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollHeight<=innerHeight+1),'Form taller than '+height);
+    assert.equal(await email.inputValue(),'register@example.com');
+  }
+  await fit(resident);
+  if (width<768) {
+    const session=await page.context().newCDPSession(page);
+    async function swipe(from,to,dy=0) {
+      const point = (x,y) => [{x:Math.round(x*width),y:Math.round(start.y+start.height+22+y)}];
+      const send = (type,touchPoints) => session.send('Input.dispatchTouchEvent',{type,touchPoints});
+      await send('touchStart',point(from,0));
+      await send('touchMove',point((from+to)/2,dy/2));
+      await send('touchMove',point(to,dy));
+      await send('touchEnd',[]);
+    }
+    await swipe(.75,.68,72);
+    await fit(resident);
+    await swipe(.8,.2);
+    await page.getByLabel(/Hostel Name/).waitFor();
+    await fit(owner);
+    await page.getByLabel(/Custom PG Code/).fill('TEST99');
+    await swipe(.2,.8);
+    await page.getByLabel(/^PG Code/).waitFor();
+    assert.equal(await page.getByLabel(/^PG Code/).inputValue(),'');
+    await fit(resident);
+    await session.detach();
+  } else {
+    await resident.press('ArrowRight');
+    await fit(owner);
+    await owner.press('ArrowLeft');
+    await fit(resident);
+  }
+  await owner.click();
+  await fit(owner);
+  if (width<768) assert.equal(await page.getByLabel(/Custom PG Code/).inputValue(),'TEST99');
+  const delay = await tabs.evaluate(el=>getComputedStyle(el,'::before').transitionDelay);
+  assert.equal(delay==='0s',width===320);
+}
+
 export async function checkPublicUI(browser, origin, capture = false) {
   const errors = [];
   for (const width of [1366, 768, 390, 320]) {
     const mobile = width < 768;
     const page = await browser.newPage({
       viewport: { width, height: 860 },
+      hasTouch: mobile,
       reducedMotion: width === 320 ? 'reduce' : 'no-preference',
     });
     page.setDefaultTimeout(8000);
@@ -78,6 +130,10 @@ export async function checkPublicUI(browser, origin, capture = false) {
       assert.equal(await motion.evaluate(el=>getComputedStyle(el).animationPlayState), 'paused');
       await page.getByRole('button',{name:'Play animation'}).click();
     }
+    await page.locator('#features').evaluate(el=>el.scrollIntoView({behavior:'instant'}));
+    await page.locator('#features .sample.arrived').waitFor();
+    const animation = await page.locator('#features .sample').evaluate(el=>getComputedStyle(el).animationName);
+    assert.equal(animation==='none',width===320);
     await page.getByRole('button',{name:'Residents'}).click();
     await page.getByText('My stay',{exact:true}).waitFor();
     await page.getByRole('button',{name:'Staff'}).click();
@@ -94,6 +150,7 @@ export async function checkPublicUI(browser, origin, capture = false) {
     await page.getByRole('link',{name: mobile ? 'Join a PG' : 'Register your PG'}).first().click();
     await page.getByLabel(mobile ? /^PG Code/ : /Hostel Name/).waitFor();
     await check('register');
+    await checkRegistration(page,width);
     await page.getByRole('link',{name:'Sign In',exact:true}).click();
     await page.getByLabel(/Email Address or Member ID/).waitFor();
     await page.getByLabel(/^Password/).waitFor();

@@ -20,6 +20,7 @@ const SIZES = {
 };
 
 export const Button = React.forwardRef(({
+  as: Component = 'button',
   className,
   variant = 'primary',
   size = 'sm',
@@ -29,10 +30,9 @@ export const Button = React.forwardRef(({
   children,
   ...props
 }, ref) => (
-  <button
+  <Component
     ref={ref}
-    type={type}
-    disabled={disabled || loading}
+    {...(Component === 'button' ? { type, disabled: disabled || loading } : {})}
     className={cn(
       'inline-flex items-center justify-center font-semibold transition-all duration-150 ease-out active:scale-[0.97] disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100 select-none whitespace-nowrap',
       VARIANTS[variant] || VARIANTS.primary,
@@ -45,6 +45,6 @@ export const Button = React.forwardRef(({
       <span className="w-3.5 h-3.5 border-2 border-current border-t-transparent rounded-full animate-spin shrink-0" />
     )}
     {children}
-  </button>
+  </Component>
 ));
 Button.displayName = 'Button';

@@ -169,12 +169,13 @@ export const Rooms = () => {
     e.preventDefault();
     setModalError('');
     setSubmitting(true);
+    const payload = { ...formData, floor: Number(formData.floor), capacity: Number(formData.capacity), rent: Number(formData.rent) };
     try {
       if (editingRoom) {
-        await api.put(`/rooms/${editingRoom._id}`, formData);
+        await api.put(`/rooms/${editingRoom._id}`, payload);
         toast.success(`Room #${formData.roomNumber} updated`);
       } else {
-        await api.post('/rooms', formData);
+        await api.post('/rooms', payload);
         toast.success(`Room #${formData.roomNumber} created`);
       }
       setIsModalOpen(false);
@@ -587,7 +588,7 @@ export const Rooms = () => {
                 max={100}
                 step={1}
                 value={formData.floor}
-                onChange={(e) => setFormData({ ...formData, floor: Number(e.target.value) })}
+                onChange={(e) => setFormData({ ...formData, floor: e.target.value })}
               />
             </FormField>
           </div>
@@ -610,7 +611,7 @@ export const Rooms = () => {
                 max={50}
                 step={1}
                 value={formData.capacity}
-                onChange={(e) => setFormData({ ...formData, capacity: Number(e.target.value) })}
+                onChange={(e) => setFormData({ ...formData, capacity: e.target.value })}
               />
             </FormField>
 
@@ -619,8 +620,9 @@ export const Rooms = () => {
                 type="number"
                 required
                 min={0}
+                step="0.01"
                 value={formData.rent}
-                onChange={(e) => setFormData({ ...formData, rent: Number(e.target.value) })}
+                onChange={(e) => setFormData({ ...formData, rent: e.target.value })}
               />
             </FormField>
           </div>

@@ -119,12 +119,10 @@ export const InvoiceCard = ({
 
           <div className="flex flex-wrap items-center gap-2">
             {isTenant && !isPaid && !isCancelled && !isUnderReview && upiUrl && (
-              <a href={upiUrl}>
-                <Button variant="secondary" size="xs">
+              <Button as={'a'} href={upiUrl} variant="secondary" size="xs">
                   <Zap className="w-3.5 h-3.5 text-brand" />
                   Pay via UPI
                 </Button>
-              </a>
             )}
             {isTenant && !isPaid && !isCancelled && !isUnderReview && (
               <Button variant="success" size="xs" onClick={() => onOpenProof(inv)}>
@@ -140,12 +138,10 @@ export const InvoiceCard = ({
             )}
 
             {(isAdmin || isStaff) && !isPaid && !isCancelled && (
-              <a href={getWhatsAppReminderUrl(inv, settings)} target="_blank" rel="noopener noreferrer">
-                <Button variant="secondary" size="xs" title="Send WhatsApp Reminder">
+              <Button as={'a'} href={getWhatsAppReminderUrl(inv, settings)} target="_blank" rel="noopener noreferrer" variant="secondary" size="xs" title="Send WhatsApp Reminder">
                   <MessageCircle className="w-3.5 h-3.5 text-emerald-600" />
                   Remind
                 </Button>
-              </a>
             )}
 
             {isAdmin && isUnderReview && (

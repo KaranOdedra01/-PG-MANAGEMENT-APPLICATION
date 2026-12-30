@@ -13,6 +13,8 @@
     "test": "npm --prefix server run test",
     "test:release": "node release-check.mjs",
     "test:system": "npm run build && node system-check.mjs --browser",
+    "test:controls": "npm run build && node system-check.mjs --browser --controls",
+    "test:actions": "npm run build && node system-check.mjs --browser --controls --actions",
     "verify:backup": "node verify-backup.mjs",
     "backup:windows": "node server/run-backup.js",
     "check:target": "node server/prepare-db.js",

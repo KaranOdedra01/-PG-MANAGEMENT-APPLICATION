@@ -157,12 +157,21 @@ export const Invoices = () => {
   const safePage = Math.min(currentPage, Math.max(1, Math.ceil(filteredInvoices.length / PAGE_SIZE)));
   const pageItems = filteredInvoices.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
 
+  // Keep editable numeric strings intact until form validation has passed.
+  const invoicePayload = (data) => {
+    const payload = { ...data };
+    for (const key of ['baseRent', 'electricityCharge', 'maintenanceFee', 'messFee', 'lateFee', 'discount']) {
+      if (key in data) payload[key] = Number(data[key]);
+    }
+    return payload;
+  };
+
   const handleBatchSubmit = async (e) => {
     e.preventDefault();
     setModalError('');
     setSubmitting(true);
     try {
-      const res = await api.post('/invoices/generate-monthly', batchData);
+      const res = await api.post('/invoices/generate-monthly', invoicePayload(batchData));
       toast.success(res.data?.message || 'Monthly invoices generated');
       setIsBatchOpen(false);
       fetchInvoices();
@@ -178,7 +187,7 @@ export const Invoices = () => {
     setModalError('');
     setSubmitting(true);
     try {
-      await api.post('/invoices', singleData);
+      await api.post('/invoices', invoicePayload(singleData));
       toast.success('Invoice created');
       setIsSingleOpen(false);
       fetchInvoices();

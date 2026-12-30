@@ -447,18 +447,14 @@ export const DashboardOverview = () => {
             )}
 
             <div className="mt-6 pt-4 border-t border-line flex flex-wrap gap-2.5">
-              <Link to="/invoices">
-                <Button size="sm">
+              <Button as={Link} to="/invoices" size="sm">
                   <Receipt className="w-3.5 h-3.5" />
                   View Invoices &amp; Pay
                 </Button>
-              </Link>
-              <Link to="/complaints">
-                <Button variant="secondary" size="sm">
+              <Button as={Link} to="/complaints" variant="secondary" size="sm">
                   <Wrench className="w-3.5 h-3.5" />
                   Raise Maintenance Ticket
                 </Button>
-              </Link>
             </div>
           </Card>
 
@@ -516,11 +512,9 @@ export const DashboardOverview = () => {
               subtitle="Highest priority open & unassigned tasks"
               icon={Wrench}
               actions={
-                <Link to="/my-tasks">
-                  <Button variant="secondary" size="xs">
+                <Button as={Link} to="/my-tasks" variant="secondary" size="xs">
                     My Tasks <ArrowUpRight className="w-3 h-3" />
                   </Button>
-                </Link>
               }
             />
             <div className="p-5 space-y-3">
@@ -566,12 +560,8 @@ export const DashboardOverview = () => {
               </div>
 
               <div className="pt-3 border-t border-line space-y-2">
-                <Link to="/my-tasks" className="block">
-                  <Button className="w-full"><ClipboardList className="w-4 h-4" /> Open My Queue</Button>
-                </Link>
-                <Link to="/rooms" className="block">
-                  <Button variant="secondary" className="w-full"><DoorOpen className="w-4 h-4" /> Inspect Rooms</Button>
-                </Link>
+                <Button as={Link} to="/my-tasks" className="w-full"><ClipboardList className="w-4 h-4" /> Open My Queue</Button>
+                <Button as={Link} to="/rooms" variant="secondary" className="w-full"><DoorOpen className="w-4 h-4" /> Inspect Rooms</Button>
               </div>
             </div>
           </Card>

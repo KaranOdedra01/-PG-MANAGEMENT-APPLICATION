@@ -1,4 +1,5 @@
-import React, { useEffect, useId, useRef } from 'react';
+import React, { useId } from 'react';
+import { useDialogFocus } from './useDialogFocus';
 import { X } from 'lucide-react';
 import { cn } from '../../utils/cn';
 
@@ -20,23 +21,7 @@ export const Drawer = ({
   footer,
 }) => {
   const titleId = useId();
-  const panelRef = useRef(null);
-
-  useEffect(() => {
-    if (!isOpen) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-
-    const onKeyDown = (e) => {
-      if (e.key === 'Escape' && !busy) onClose?.();
-    };
-    document.addEventListener('keydown', onKeyDown);
-
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      document.removeEventListener('keydown', onKeyDown);
-    };
-  }, [isOpen, busy, onClose]);
+  const panelRef = useDialogFocus(isOpen, !busy ? onClose : null);
 
   if (!isOpen) return null;
 
@@ -75,10 +60,10 @@ export const Drawer = ({
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-6 py-5">{children}</div>
+        <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-5">{children}</div>
 
         {footer && (
-          <div className="px-6 py-4 border-t border-line bg-surface-muted/40 flex items-center justify-end gap-2.5 shrink-0">
+          <div className="px-4 sm:px-6 py-4 border-t border-line bg-surface-muted/40 flex flex-wrap items-center justify-end gap-2.5 shrink-0">
             {footer}
           </div>
         )}

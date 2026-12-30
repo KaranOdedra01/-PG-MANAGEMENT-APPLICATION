@@ -1,4 +1,5 @@
-import React, { useEffect, useEffectEvent, useId, useRef } from 'react';
+import React, { useId } from 'react';
+import { useDialogFocus } from './useDialogFocus';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X } from 'lucide-react';
 import { cn } from '../../utils/cn';
@@ -35,36 +36,7 @@ export const Modal = ({
   footer,
 }) => {
   const titleId = useId();
-  const panelRef = useRef(null);
-
-  // Read the latest dismissal rules without restarting the focus lifecycle
-  // when a form re-renders with a new onClose callback.
-  const handleEscape = useEffectEvent(() => {
-    if (dismissible && !busy) onClose?.();
-  });
-
-  useEffect(() => {
-    if (!isOpen) return;
-    const prevActive = document.activeElement;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-
-    const onKeyDown = (e) => {
-      if (e.key === 'Escape') handleEscape();
-    };
-    document.addEventListener('keydown', onKeyDown);
-
-    const firstFocusable = panelRef.current?.querySelector(
-      'input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled])'
-    );
-    firstFocusable?.focus?.();
-
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      document.removeEventListener('keydown', onKeyDown);
-      prevActive?.focus?.();
-    };
-  }, [isOpen]);
+  const panelRef = useDialogFocus(isOpen, dismissible && !busy ? onClose : null);
 
   return (
     <AnimatePresence>
@@ -129,10 +101,10 @@ export const Modal = ({
               </div>
             )}
 
-            <div className="px-6 py-5 max-h-[75vh] overflow-y-auto">{children}</div>
+            <div className="px-4 sm:px-6 py-5 max-h-[68dvh] overflow-y-auto">{children}</div>
 
             {footer && (
-              <div className="px-6 py-4 border-t border-line bg-surface-muted/40 flex items-center justify-end gap-2.5">
+              <div className="px-4 sm:px-6 py-4 border-t border-line bg-surface-muted/40 flex flex-wrap items-center justify-end gap-2.5">
                 {footer}
               </div>
             )}

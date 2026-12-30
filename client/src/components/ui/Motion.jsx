@@ -1,3 +1,4 @@
+import { navigateTabs } from './navigateTabs';
 import React from 'react';
 import { motion } from 'framer-motion';
 import { cn } from '../../utils/cn';
@@ -68,7 +69,7 @@ export const RevealSection = ({ children, className, delay = 0 }) => (
 export const GlidingTabs = ({ items = [], value, onChange, layoutId = 'gliding-tab', variant = 'pill', className }) => {
   if (variant === 'underline') {
     return (
-      <div className={cn('flex items-center gap-1 overflow-x-auto scrollbar-none border-b border-line', className)} role="tablist">
+      <div className={cn('flex items-center gap-1 overflow-x-auto scrollbar-none border-b border-line', className)} role="tablist" onKeyDown={navigateTabs}>
         {items.map((tab) => {
           const active = value === tab.id;
           const Icon = tab.icon;
@@ -77,6 +78,7 @@ export const GlidingTabs = ({ items = [], value, onChange, layoutId = 'gliding-t
               key={tab.id}
               type="button"
               role="tab"
+              tabIndex={active ? 0 : -1}
               aria-selected={active}
               onClick={() => onChange(tab.id)}
               className={cn(
@@ -116,6 +118,7 @@ export const GlidingTabs = ({ items = [], value, onChange, layoutId = 'gliding-t
             key={tab.id}
             type="button"
             role="tab"
+            tabIndex={active ? 0 : -1}
             aria-selected={active}
             onClick={() => onChange(tab.id)}
             className={cn(

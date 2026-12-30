@@ -1,4 +1,5 @@
 import React, { useId } from 'react';
+import { MonthPicker } from './MonthPicker';
 import { cn } from '../../utils/cn';
 
 const inputBase =
@@ -9,7 +10,7 @@ export const FormField = ({ label, required, hint, error, className, children })
   // Auth fields wrap their control in a div with a leading icon.
   const wrapped = children?.type === 'div';
   const nodes = wrapped ? React.Children.toArray(children.props.children) : [children];
-  const control = nodes.find(node => [Input, Select, Textarea, 'input', 'select', 'textarea'].includes(node?.type));
+  const control = nodes.find(node => [Input, Select, Textarea, MonthPicker, 'input', 'select', 'textarea'].includes(node?.type));
   const fieldId = control?.props.id || autoId;
   const linked = control && React.cloneElement(control, {
     id: fieldId,

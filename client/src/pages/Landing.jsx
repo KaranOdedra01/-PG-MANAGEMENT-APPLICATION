@@ -89,16 +89,16 @@ export function Landing() {
         </div>
       </section>
       <section id="features">
-        <div className="wrap reveal">
-          <div>
+        <div className="wrap">
+          <div className="role-intro reveal">
             <div className="eyebrow"><ArrowDown size={16}/>How it works</div>
-            <h2>One property.<br/>Three views.</h2>
+            <h2>One property.<br/><span>Three views.</span></h2>
             <div className="roles" role="group" aria-label="Choose a role">
               {roles.map(r => <button key={r.label} aria-pressed={role===r} onClick={()=>setRole(r)}>{r.label}</button>)}
             </div>
             <p>{role.summary}</p>
           </div>
-          <div className="sample" aria-live="polite">
+          <div className="sample reveal" aria-live="polite">
             <div className="sample-title"><h3>{role.title}</h3><span>Example</span></div>
             <div key={role.label}>
               {role.rows.map(([Icon, label, value])=><div className="sample-row" key={label}><Icon/>{label}<strong>{value}</strong></div>)}

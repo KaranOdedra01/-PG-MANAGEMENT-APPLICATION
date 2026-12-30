@@ -1,11 +1,13 @@
+import './Register.css';
+import { navigateTabs } from '../components/ui/navigateTabs';
 import { AuthPanel } from '../components/AuthPanel';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import api from '../api/axios';
 import { BRAND_NAME } from '../config/brand';
-import { Button, FormField, Input, GlidingTabs } from '../components/ui';
+import { Button, FormField, Input } from '../components/ui';
 import {
   Building2,
   User,
@@ -24,9 +26,10 @@ import {
 } from 'lucide-react';
 
 export const Register = () => {
-  const [searchParams] = useSearchParams();
-  const initialMode = searchParams.get('mode') === 'owner' ? 'owner' : 'tenant';
-  const [mode, setMode] = useState(initialMode);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const mode = searchParams.get('mode') === 'owner' ? 'owner' : 'tenant';
+  const swipe = useRef(null);
+  const [ownerCode, setOwnerCode] = useState('');
 
   const [formData, setFormData] = useState({
     pgCode: (searchParams.get('pg') || '').toUpperCase(),
@@ -80,8 +83,36 @@ export const Register = () => {
     };
   }, [formData.pgCode, mode]);
 
+  function switchMode(next) {
+    if (submitting || next === mode) return;
+    const params = new URLSearchParams(searchParams);
+    if (next === 'owner') params.set('mode', next);
+    else params.delete('mode');
+    setError('');
+    setShowPassword(false);
+    setSearchParams(params, { replace: true });
+  }
+
+  function startSwipe(event) {
+    swipe.current = event.touches.length === 1 && !event.target.closest('input,button[type=submit],a')
+      ? event.touches[0] : null;
+  }
+
+  function finishSwipe(event) {
+    const start = swipe.current;
+    swipe.current = null;
+    if (!start || event.touches.length) return;
+    const end = event.changedTouches[0];
+    const dx = end.clientX - start.clientX;
+    const dy = end.clientY - start.clientY;
+    if (Math.abs(dx) > Math.max(44, Math.abs(dy) * 1.5)) {
+      switchMode(dx < 0 ? 'owner' : 'tenant');
+    }
+  }
+
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (submitting) return;
     setError('');
     if (formData.password !== confirmPassword) {
       setError('Passwords do not match.');
@@ -92,7 +123,7 @@ export const Register = () => {
       if (mode === 'owner') {
         await registerPg({
           pgName: formData.pgName.trim(),
-          pgCode: formData.pgCode.trim().toUpperCase(),
+          pgCode: ownerCode,
           address: formData.address.trim(),
           name: formData.name.trim(),
           email: formData.email.trim(),
@@ -117,264 +148,253 @@ export const Register = () => {
   };
 
   return (
-    <div className="min-h-screen sd-ambient-canvas flex">
+    <div className="register sd-ambient-canvas flex">
       <AuthPanel title={mode === 'owner' ? 'Give your PG a home online.' : 'Settle into your new home.'} />
-      <div className="flex-1 flex flex-col justify-center px-3 pt-16 pb-10 sm:px-10 lg:py-10 lg:px-14 relative overflow-hidden">
-        <button
-          type="button"
-          onClick={toggleTheme}
-          aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
-          className="absolute top-4 right-4 sm:top-6 sm:right-6 z-20 p-2.5 rounded-xl bg-surface/90 border border-line text-ink-muted hover:text-ink hover:bg-surface-muted transition-colors shadow-sm"
-        >
-          {isDark ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
-        </button>
-
-        <div className="relative z-10 w-full max-w-[460px] mx-auto bg-surface border border-line dark:border-white/[0.08] rounded-3xl shadow-card p-5 sm:p-8 sd-modal-in">
-          <Link to="/" className="lg:hidden inline-flex items-center gap-2.5 mb-5">
-            <img src="/favicon.svg" width="36" height="36" alt="" />
-            <span className="font-display font-bold text-lg text-ink">{BRAND_NAME}</span>
-          </Link>
-
-          <div className="mb-5 space-y-4">
-            <GlidingTabs
-              layoutId="register-mode-tab"
-              value={mode}
-              onChange={(next) => { setMode(next); setError(''); }}
-              className="w-full grid grid-cols-2"
-              items={[
-                { id: 'tenant', label: 'Join Existing PG', icon: User },
-                { id: 'owner', label: 'Create New PG', icon: Building2 },
-              ]}
-            />
-            <div>
-              <h1 className="font-display text-2xl font-bold text-ink tracking-[-0.03em]">
-                {mode === 'owner' ? 'Register Your PG Property' : 'Resident Sign Up'}
-              </h1>
-              <p className="mt-1 text-xs sm:text-sm text-ink-muted">
-                {mode === 'owner'
-                  ? 'Creates an isolated admin portal with your own PG Code.'
-                  : 'Enter your PG Code to join the right property workspace.'}
-              </p>
-            </div>
+      <div className="registration-pane" onTouchStart={startSwipe} onTouchEnd={finishSwipe}
+        onTouchCancel={() => { swipe.current = null; }}>
+        <div className="registration-card bg-surface border border-line rounded-3xl shadow-card">
+          <div className="flex items-center gap-3">
+            <Link to="/" className="lg:hidden inline-flex items-center gap-2 font-display font-bold text-lg text-ink">
+              <img src="/favicon.svg" width="30" height="30" alt="" />
+              {BRAND_NAME}
+            </Link>
+            <Link to="/login" className="ml-auto text-brand-text font-semibold text-sm py-2 hover:underline">
+              Sign In
+            </Link>
+            <button type="button" onClick={toggleTheme}
+              aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+              className="p-2.5 rounded-xl bg-surface-muted text-ink-muted hover:text-ink">
+              {isDark ? <Sun size={18}/> : <Moon size={18}/>}
+            </button>
           </div>
 
-          {error && (
-            <div
-              role="alert"
-              className="mb-4 p-3.5 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/25 flex items-center gap-2.5 text-xs font-medium text-rose-700 dark:text-rose-300"
-            >
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>{error}</span>
-            </div>
-          )}
+          <div role="tablist" aria-label="Registration type" onKeyDown={navigateTabs}
+            className="registration-tabs bg-surface-muted" data-mode={mode}>
+            {['tenant', 'owner'].map(id => (
+              <button key={id} id={'tab-' + id} type="button" role="tab" aria-selected={mode === id}
+                aria-controls="registration-panel" tabIndex={mode === id ? 0 : -1}
+                disabled={submitting} onClick={() => switchMode(id)}>
+                {id === 'owner' ? <Building2 size={16}/> : <User size={16}/>}
+                {id === 'owner' ? 'Create New PG' : 'Join Existing PG'}
+              </button>
+            ))}
+          </div>
 
-          <form onSubmit={handleSubmit} className="space-y-3.5">
-            {mode === 'owner' ? (
-              <>
-                <FormField label="PG / Hostel Name" required>
+          <div key={mode} id="registration-panel" role="tabpanel" aria-labelledby={'tab-' + mode} data-mode={mode}>
+            <h1 className="font-display text-2xl font-bold text-ink tracking-[-0.03em]">
+              {mode === 'owner' ? 'Register your PG' : 'Join your PG'}
+            </h1>
+            <p className="registration-caption text-sm text-ink-muted">
+              {mode === 'owner' ? 'Set up your property and admin account.' : 'Create your resident account.'}
+            </p>
+
+            {error && (
+              <div
+                role="alert"
+                className="mb-4 p-3.5 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/25 flex items-center gap-2.5 text-xs font-medium text-rose-700 dark:text-rose-300"
+              >
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{error}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleSubmit} className="registration-fields">
+              {mode === 'owner' ? (
+                <>
+                  <FormField label="PG / Hostel Name" required>
+                    <div className="relative">
+                      <Building2 className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-subtle pointer-events-none" />
+                      <Input
+                        type="text"
+                        required
+                        minLength={2}
+                        maxLength={120}
+                        value={formData.pgName}
+                        onChange={(e) => setFormData({ ...formData, pgName: e.target.value })}
+                        placeholder="Sunrise Executive PG"
+                        className="pl-10"
+                      />
+                    </div>
+                  </FormField>
+
+                  <div className="registration-pair">
+                    <FormField label="Custom PG Code">
+                      <div className="relative">
+                        <KeyRound className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-subtle pointer-events-none" />
+                        <Input
+                          type="text"
+                          maxLength={20}
+                          value={ownerCode}
+                          onChange={(e) => setOwnerCode(e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, ''))}
+                          placeholder="Automatic"
+                          className="pl-10"
+                        />
+                      </div>
+                    </FormField>
+
+                    <FormField label="City / Address">
+                      <div className="relative">
+                        <MapPin className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-subtle pointer-events-none" />
+                        <Input
+                          type="text"
+                          maxLength={300}
+                          value={formData.address}
+                          onChange={(e) => setFormData({ ...formData, address: e.target.value })}
+                          placeholder="Area, City"
+                          className="pl-10"
+                        />
+                      </div>
+                    </FormField>
+                  </div>
+                </>
+              ) : (
+                <div className="space-y-1.5">
+                  <FormField
+                    label="PG Code"
+                    required
+                    error={pgLookup.status === 'missing' ? pgLookup.error : ''}
+                    hint={
+                      pgLookup.status === 'found'
+                        ? ''
+                        : pgLookup.status === 'checking'
+                        ? 'Checking PG code...'
+                        : 'Ask your PG owner for this code.'
+                    }
+                  >
+                    <div className="relative">
+                      <KeyRound className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-subtle pointer-events-none" />
+                      <Input
+                        type="text"
+                        required
+                        minLength={3}
+                        maxLength={20}
+                        value={formData.pgCode}
+                        onChange={(e) => setFormData({ ...formData, pgCode: e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, '') })}
+                        placeholder="STAY01"
+                        className="pl-10 font-mono uppercase"
+                      />
+                    </div>
+                  </FormField>
+                  {pgLookup.status === 'found' && (
+                    <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1">
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      Joining: {pgLookup.name}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              <div className="registration-pair">
+                <FormField label={mode === 'owner' ? 'Owner Full Name' : 'Full Name'} required>
                   <div className="relative">
-                    <Building2 className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-subtle pointer-events-none" />
+                    <User className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-subtle pointer-events-none" />
                     <Input
                       type="text"
                       required
                       minLength={2}
-                      maxLength={120}
-                      value={formData.pgName}
-                      onChange={(e) => setFormData({ ...formData, pgName: e.target.value })}
-                      placeholder="Sunrise Executive PG"
+                      maxLength={100}
+                      autoComplete="name"
+                      value={formData.name}
+                      onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                      placeholder="Amit Patel"
                       className="pl-10"
                     />
                   </div>
                 </FormField>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  <FormField label="Custom PG Code" hint="Optional — auto-generated if blank">
-                    <div className="relative">
-                      <KeyRound className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-subtle pointer-events-none" />
-                      <Input
-                        type="text"
-                        maxLength={20}
-                        value={formData.pgCode}
-                        onChange={(e) => setFormData({ ...formData, pgCode: e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, '') })}
-                        placeholder="SUNR01"
-                        className="pl-10 font-mono uppercase"
-                      />
-                    </div>
-                  </FormField>
-
-                  <FormField label="City / Address">
-                    <div className="relative">
-                      <MapPin className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-subtle pointer-events-none" />
-                      <Input
-                        type="text"
-                        maxLength={300}
-                        value={formData.address}
-                        onChange={(e) => setFormData({ ...formData, address: e.target.value })}
-                        placeholder="Area, City"
-                        className="pl-10"
-                      />
-                    </div>
-                  </FormField>
-                </div>
-              </>
-            ) : (
-              <div className="space-y-1.5">
-                <FormField
-                  label="PG Code"
-                  required
-                  error={pgLookup.status === 'missing' ? pgLookup.error : ''}
-                  hint={
-                    pgLookup.status === 'found'
-                      ? ''
-                      : pgLookup.status === 'checking'
-                      ? 'Checking PG code...'
-                      : 'Ask your PG owner for the code (e.g. STAY01 or LEAF02)'
-                  }
-                >
+                <FormField label="Phone Number">
                   <div className="relative">
-                    <KeyRound className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-subtle pointer-events-none" />
+                    <Phone className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-subtle pointer-events-none" />
                     <Input
-                      type="text"
-                      required
-                      minLength={3}
-                      maxLength={20}
-                      value={formData.pgCode}
-                      onChange={(e) => setFormData({ ...formData, pgCode: e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, '') })}
-                      placeholder="e.g. STAY01"
-                      className="pl-10 font-mono uppercase"
+                      type="tel"
+                      autoComplete="tel"
+                      maxLength={25}
+                      value={formData.phone}
+                      onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+                      placeholder="9876500000"
+                      className="pl-10"
                     />
                   </div>
                 </FormField>
-                {pgLookup.status === 'found' && (
-                  <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1">
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    Joining: {pgLookup.name}
-                  </p>
-                )}
               </div>
-            )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              <FormField label={mode === 'owner' ? 'Owner Full Name' : 'Full Name'} required>
+              <FormField label="Email Address" required>
                 <div className="relative">
-                  <User className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-subtle pointer-events-none" />
+                  <Mail className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-subtle pointer-events-none" />
                   <Input
-                    type="text"
+                    type="email"
                     required
-                    minLength={2}
-                    maxLength={100}
-                    autoComplete="name"
-                    value={formData.name}
-                    onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                    placeholder="Amit Patel"
+                    autoComplete="email"
+                    value={formData.email}
+                    onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                    placeholder="amit@example.com"
                     className="pl-10"
                   />
                 </div>
               </FormField>
 
-              <FormField label="Phone Number">
-                <div className="relative">
-                  <Phone className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-subtle pointer-events-none" />
-                  <Input
-                    type="tel"
-                    autoComplete="tel"
-                    maxLength={25}
-                    value={formData.phone}
-                    onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                    placeholder="+91 98765 00000"
-                    className="pl-10"
-                  />
-                </div>
-              </FormField>
-            </div>
+              <div className="registration-pair">
+                <FormField label="Password" required>
+                  <div className="relative">
+                    <Lock className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-subtle pointer-events-none" />
+                    <Input
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      minLength={6}
+                      maxLength={72}
+                      autoComplete="new-password"
+                      value={formData.password}
+                      onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+                      placeholder="6+ chars"
+                      className="pl-10 pr-9"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((v) => !v)}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      className="absolute right-0 p-2.5 top-1/2 -translate-y-1/2 text-ink-subtle hover:text-ink"
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </FormField>
 
-            <FormField label="Email Address" required>
-              <div className="relative">
-                <Mail className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-subtle pointer-events-none" />
-                <Input
-                  type="email"
-                  required
-                  autoComplete="email"
-                  value={formData.email}
-                  onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                  placeholder="amit@example.com"
-                  className="pl-10"
-                />
+                <FormField label="Confirm Password" required error={passwordMismatch ? 'Mismatch' : ''}>
+                  <div className="relative">
+                    <Lock className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-subtle pointer-events-none" />
+                    <Input
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      minLength={6}
+                      maxLength={72}
+                      autoComplete="new-password"
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      placeholder="Re-enter"
+                      className="pl-10"
+                    />
+                  </div>
+                </FormField>
               </div>
-            </FormField>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              <FormField label="Password" required>
-                <div className="relative">
-                  <Lock className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-subtle pointer-events-none" />
-                  <Input
-                    type={showPassword ? 'text' : 'password'}
-                    required
-                    minLength={6}
-                    maxLength={72}
-                    autoComplete="new-password"
-                    value={formData.password}
-                    onChange={(e) => setFormData({ ...formData, password: e.target.value })}
-                    placeholder="Min 6 chars"
-                    className="pl-10 pr-9"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword((v) => !v)}
-                    aria-label={showPassword ? 'Hide password' : 'Show password'}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-ink-subtle hover:text-ink"
-                  >
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-              </FormField>
+              <Button
+                type="submit"
+                size="lg"
+                loading={submitting}
+                disabled={passwordMismatch || (mode === 'tenant' && pgLookup.status === 'missing')}
+                className="w-full"
+              >
+                {submitting
+                  ? mode === 'owner'
+                    ? 'Creating PG workspace...'
+                    : 'Joining PG...'
+                  : mode === 'owner'
+                  ? 'Create PG Workspace'
+                  : 'Create Resident Account'}
+                {!submitting && <ArrowRight className="w-4 h-4" />}
+              </Button>
+            </form>
 
-              <FormField label="Confirm Password" required error={passwordMismatch ? 'Mismatch' : ''}>
-                <div className="relative">
-                  <Lock className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-subtle pointer-events-none" />
-                  <Input
-                    type={showPassword ? 'text' : 'password'}
-                    required
-                    minLength={6}
-                    maxLength={72}
-                    autoComplete="new-password"
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    placeholder="Re-enter"
-                    className="pl-10"
-                  />
-                </div>
-              </FormField>
-            </div>
-
-            <Button
-              type="submit"
-              size="lg"
-              loading={submitting}
-              disabled={passwordMismatch || (mode === 'tenant' && pgLookup.status === 'missing')}
-              className="w-full mt-2"
-            >
-              {submitting
-                ? mode === 'owner'
-                  ? 'Creating PG workspace...'
-                  : 'Joining PG...'
-                : mode === 'owner'
-                ? 'Create PG Workspace'
-                : 'Create Resident Account'}
-              {!submitting && <ArrowRight className="w-4 h-4" />}
-            </Button>
-          </form>
-
-          <div className="mt-6 pt-5 border-t border-line flex items-center justify-between text-xs">
-            <Link to="/" className="text-ink-subtle hover:text-ink font-medium">
-              &larr; Back to Home
-            </Link>
-            <p className="text-ink-muted">
-              Already registered?{' '}
-              <Link to="/login" className="text-brand-text font-semibold hover:underline">
-                Sign In
-              </Link>
-            </p>
           </div>
         </div>
       </div>

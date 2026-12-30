@@ -58,12 +58,10 @@ export const CredentialsBanner = ({ credentials, copied, onCopy, onDismiss }) =>
             {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
             {copied ? 'Copied' : 'Copy'}
           </Button>
-          <a href={waLink} target="_blank" rel="noopener noreferrer">
-            <Button variant="success" size="xs">
+          <Button as={'a'} href={waLink} target="_blank" rel="noopener noreferrer" variant="success" size="xs">
               WhatsApp
               <ExternalLink className="w-3 h-3" />
             </Button>
-          </a>
           <Button variant="ghost" size="icon-sm" onClick={onDismiss} aria-label="Dismiss credentials banner">
             <X className="w-4 h-4" />
           </Button>
@@ -141,7 +139,7 @@ export const OnboardTenantModal = ({
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <FormField label="Security Deposit (₹)">
-          <Input type="number" min={0} value={formData.securityDeposit} onChange={(e) => setFormData({ ...formData, securityDeposit: Number(e.target.value) })} />
+          <Input type="number" step="0.01" min={0} value={formData.securityDeposit} onChange={(e) => setFormData({ ...formData, securityDeposit: e.target.value })} />
         </FormField>
         <FormField label="ID Proof Type">
           <Select value={formData.idProofType} onChange={(e) => setFormData({ ...formData, idProofType: e.target.value })}>
@@ -228,7 +226,7 @@ export const EditTenantModal = ({
         </FormField>
         {isAdmin && (
           <FormField label="Security Deposit (₹)">
-            <Input type="number" min={0} value={formData.securityDeposit} onChange={(e) => setFormData({ ...formData, securityDeposit: Number(e.target.value) })} />
+            <Input type="number" step="0.01" min={0} value={formData.securityDeposit} onChange={(e) => setFormData({ ...formData, securityDeposit: e.target.value })} />
           </FormField>
         )}
       </div>
